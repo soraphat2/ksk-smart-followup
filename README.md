@@ -33,7 +33,7 @@
 **ต้องมี:** Node.js 20 ขึ้นไป (แนะนำรุ่น LTS) · HOSxP (MySQL/MariaDB) · บัญชีผู้ดูแลฐานข้อมูลสำหรับสร้างผู้ใช้
 
 ```bash
-git clone <repo-url> ksk-smart-followup
+git clone https://github.com/soraphat2/ksk-smart-followup.git
 cd ksk-smart-followup
 npm install
 npm run build
@@ -194,4 +194,4 @@ docs/             ภาพหน้าจอ
 
 ## สัญญาอนุญาต
 
-ยังไม่ได้กำหนด — โปรดเพิ่มไฟล์ `LICENSE` ก่อนเผยแพร่
+MIT License — ดูไฟล์ [LICENSE](LICENSE)

@@ -1,0 +1,136 @@
+{
+  "appName": "KSK Smart Follow-up",
+  "hospital": {
+    "name": "โรงพยาบาลตัวอย่าง",
+    "shortName": "รพ.ตัวอย่าง",
+    "footer": "KSK Smart Follow-up · ต้นฉบับพัฒนาโดย กลุ่มงานสุขภาพดิจิทัล โรงพยาบาลเขาสวนกวาง"
+  },
+  "clinics": [
+    {
+      "code": "001",
+      "abbr": "DM",
+      "name": "เบาหวาน",
+      "color": "#2f80ed"
+    },
+    {
+      "code": "002",
+      "abbr": "HT",
+      "name": "ความดันโลหิตสูง",
+      "color": "#f59a3c"
+    },
+    {
+      "code": "007",
+      "abbr": "AS",
+      "name": "หอบหืด (Asthma)",
+      "color": "#8b5cf6"
+    },
+    {
+      "code": "008",
+      "abbr": "COPD",
+      "name": "COPD",
+      "color": "#14b8a6"
+    }
+  ],
+  "labs": {
+    "FBS": {
+      "label": "FBS / Glucose",
+      "unit": "mg/dL",
+      "codes": []
+    },
+    "HBA1C": {
+      "label": "HbA1c",
+      "unit": "%",
+      "codes": []
+    },
+    "CHOL": {
+      "label": "Cholesterol",
+      "unit": "mg/dL",
+      "codes": []
+    },
+    "TG": {
+      "label": "Triglyceride",
+      "unit": "mg/dL",
+      "codes": []
+    },
+    "HDL": {
+      "label": "HDL-C",
+      "unit": "mg/dL",
+      "codes": []
+    },
+    "LDL": {
+      "label": "LDL-C",
+      "unit": "mg/dL",
+      "codes": []
+    },
+    "CREA": {
+      "label": "Creatinine",
+      "unit": "mg/dL",
+      "codes": []
+    },
+    "EGFR": {
+      "label": "eGFR",
+      "unit": "mL/min",
+      "codes": []
+    },
+    "BUN": {
+      "label": "BUN",
+      "unit": "mg/dL",
+      "codes": []
+    },
+    "URIC": {
+      "label": "Uric acid",
+      "unit": "mg/dL",
+      "codes": []
+    },
+    "MALB": {
+      "label": "Urine microalbumin",
+      "unit": "",
+      "codes": []
+    },
+    "UPCR": {
+      "label": "UPCR",
+      "unit": "",
+      "codes": []
+    }
+  },
+  "htCheck": {
+    "enabled": false,
+    "clinic": "",
+    "icd": "I10",
+    "drugs": {}
+  },
+  "area": {
+    "label": "อ.ตัวอย่าง",
+    "chw": "",
+    "amp": "",
+    "center": [
+      13.75,
+      100.5
+    ],
+    "zoom": 10,
+    "geojson": "",
+    "units": [],
+    "map": {}
+  },
+  "followup": {
+    "target": 2,
+    "methods": [
+      "โทรศัพท์",
+      "LINE",
+      "SMS",
+      "เยี่ยมบ้าน/อสม.",
+      "จดหมาย"
+    ],
+    "results": [
+      "ติดต่อได้ - รับทราบ/จะมา",
+      "ติดต่อได้ - ไม่สะดวกมา",
+      "ติดต่อไม่ได้",
+      "เบอร์ผิด/ไม่มีเบอร์",
+      "ย้ายที่อยู่",
+      "เสียชีวิต"
+    ]
+  },
+  "defaults": {
+    "grace": 14
+  }
+}

@@ -1,0 +1,44 @@
+:root { --g-900:#0b5a2e; --g-700:#137a42; --g-600:#1a9a4a; --g-100:#e8f7ee; --line:#d8e6de; }
+body { font-family:'Prompt', sans-serif; background:linear-gradient(170deg, #e7f4fb 0%, #f1fbf5 50%, #e5f5eb 100%); min-height:100vh; color:#163b2b; }
+.su-head { background:linear-gradient(100deg, #0b5a2e, #1a9a4a); color:#fff; padding:14px 0; box-shadow:0 2px 10px rgba(11,90,46,.2); }
+.su-logo { width:46px; }
+.su-side { position:sticky; top:16px; }
+.su-steps { list-style:none; padding:0; margin:0 0 16px; }
+.su-steps li { display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:12px; color:#6b7c74; font-weight:500; }
+.su-steps li b { width:32px; height:32px; border-radius:50%; background:#fff; border:2px solid var(--line); display:flex; align-items:center; justify-content:center; flex:none; }
+.su-steps li.active { background:#fff; color:var(--g-900); box-shadow:0 4px 14px rgba(11,90,46,.08); }
+.su-steps li.active b { background:var(--g-600); border-color:var(--g-600); color:#fff; }
+.su-steps li.done { color:var(--g-700); }
+.su-steps li.done b { background:var(--g-100); border-color:var(--g-600); color:var(--g-700); }
+.su-steps li.done b::after { content:'✓'; font-size:.9rem; } .su-steps li.done b { font-size:0; }
+.su-help { background:#fff; border-radius:12px; padding:12px; border:1px solid var(--line); }
+.su-card { background:#fff; border-radius:20px; padding:28px 30px; box-shadow:0 18px 40px rgba(11,90,46,.08); border:1px solid rgba(26,154,74,.08); }
+.su-card h2 { font-size:1.45rem; font-weight:600; color:var(--g-900); display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+.su-card h3 { font-size:1.05rem; font-weight:600; color:var(--g-900); }
+.su-card .form-label { font-weight:500; font-size:.9rem; margin-bottom:4px; }
+.su-card .form-control:focus, .su-card .form-select:focus { border-color:var(--g-600); box-shadow:0 0 0 .2rem rgba(26,154,74,.15); }
+.su-code { max-width:260px; text-transform:uppercase; letter-spacing:4px; font-weight:600; text-align:center; }
+.su-nav { display:flex; justify-content:space-between; margin-top:26px; padding-top:18px; border-top:1px solid var(--line); }
+.su-msg:empty { display:none; }
+.su-msg { margin-top:12px; padding:10px 14px; border-radius:10px; font-size:.92rem; }
+.su-msg.err { background:#fff0f0; border:1px solid #f6c2c2; color:#b42318; }
+.su-msg.ok { background:var(--g-100); border:1px solid #b6e3c7; color:var(--g-900); }
+.su-sql { background:#0f1b27; color:#cfe3f5; padding:14px; border-radius:10px; font-size:.78rem; white-space:pre-wrap; margin-top:10px; }
+.su-choice { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+@media (max-width:768px) { .su-choice { grid-template-columns:1fr; } }
+.su-opt { display:flex; gap:12px; align-items:flex-start; border:1.5px solid var(--line); border-radius:14px; padding:14px; cursor:pointer; }
+.su-opt:has(input:checked) { border-color:var(--g-600); background:#f6fcf8; }
+.su-opt input { margin-top:5px; accent-color:var(--g-600); }
+.su-tbl-res td, .su-tbl-res th { font-size:.88rem; }
+.su-cl-list { max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:12px; padding:8px 12px; display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:2px 12px; }
+.su-cl-list label { font-size:.9rem; padding:3px 0; cursor:pointer; }
+.su-drug-res { max-height:200px; overflow:auto; margin-top:6px; }
+.su-drug-res button { display:block; width:100%; text-align:left; border:0; background:transparent; padding:5px 8px; border-radius:8px; font-size:.9rem; }
+.su-drug-res button:hover { background:var(--g-100); }
+.su-done i { font-size:4.5rem; color:var(--g-600); }
+.form-check-input:checked { background-color:var(--g-600); border-color:var(--g-600); }
+.btn-success { background:var(--g-600); border-color:var(--g-600); }
+.btn-success:hover { background:var(--g-700); border-color:var(--g-700); }
+.btn-outline-success { color:var(--g-700); border-color:var(--g-600); }
+.btn-outline-success:hover { background:var(--g-600); border-color:var(--g-600); }
+.kv-sum th { width:34%; background:#f6fcf8; font-weight:500; }

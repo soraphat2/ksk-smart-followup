@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>ติดตามผู้ป่วยขาดนัด — <%= SITE.hospital.shortName %></title>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet">
+<link href="static/app.css" rel="stylesheet">
+</head>
+<body>
+
+<!-- ===== Header ===== -->
+<div class="hero mb-3">
+  <div class="container-fluid px-3 px-xl-4 d-flex flex-wrap align-items-center gap-3">
+    <div class="logo"><% if (hasLogo) { %><img src="static/logo.png" alt="logo"><% } else { %><i class="bi bi-hospital"></i><% } %></div>
+    <div class="flex-grow-1">
+      <h1>ระบบติดตามผู้ป่วยขาดนัด <%= SITE.appName %></h1>
+      <div class="sub"><%= SITE.hospital.name %> &nbsp;·&nbsp; <%= P.useRange ? 'ช่วงวันที่กำหนดเอง' : 'ปีงบประมาณ ' + fy %> (<%= thDate(start) %> – <%= thDate(end) %>)</div>
+    </div>
+    <div class="deco d-none d-lg-flex align-items-center">
+      <i class="bi bi-activity"></i><i class="bi bi-droplet-half"></i><i class="bi bi-heart-pulse-fill"></i>
+    </div>
+    <% if (hasArea) { %><button class="btn btn-sql px-3" data-bs-toggle="modal" data-bs-target="#mapModal"><i class="bi bi-geo-alt-fill me-1"></i> สรุปยอดแผนที่ รพ.สต.</button><% } %>
+    <button class="btn btn-sql px-3" data-bs-toggle="modal" data-bs-target="#fuRepModal"><i class="bi bi-clipboard2-check-fill me-1"></i> รายงานผู้ที่ติดตามแล้ว (<%= nf(fuHnCount) %>)</button>
+    <button class="btn btn-sql px-3" data-bs-toggle="modal" data-bs-target="#sqlModal"><i class="bi bi-code-slash me-1"></i> ดู SQL / นิยาม</button>
+    <form method="post" action="logout" class="d-flex align-items-center gap-2 m-0">
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <span class="small"><i class="bi bi-person-circle me-1"></i><%= user.name %></span>
+      <button class="btn btn-logout btn-sm px-2" title="ออกจากระบบ"><i class="bi bi-box-arrow-right"></i></button>
+    </form>
+  </div>
+</div>
+
+<div class="container-fluid px-3 px-xl-4 pb-2">
+
+  <!-- ===== ตัวกรอง ===== -->
+  <form class="filterbar mb-3" method="get" action="./">
+    <div class="d-flex flex-wrap align-items-center gap-3">
+      <div class="d-flex align-items-center gap-2">
+        <label><i class="bi bi-calendar3"></i> ปีงบประมาณ</label>
+        <select name="fy" class="form-select form-select-sm" style="width:150px">
+          <% for (let y = P.CURRENT_FY; y >= P.CURRENT_FY - 5; y--) { %>
+            <option value="<%= y %>" <%= y === fy ? 'selected' : '' %>><%= y %><%= y === P.CURRENT_FY ? ' (ปัจจุบัน)' : '' %></option>
+          <% } %>
+        </select>
+      </div>
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <label><i class="bi bi-calendar-range"></i> ช่วงวันที่นัด</label>
+        <input type="date" name="d1" id="d1" value="<%= P.d1 %>" class="form-control form-control-sm" style="width:150px">
+        <span>ถึง</span>
+        <input type="date" name="d2" id="d2" value="<%= P.d2 %>" class="form-control form-control-sm" style="width:150px">
+        <button type="button" class="btn btn-sm btn-link p-0" id="dClear">ล้าง</button>
+        <span class="small text-muted">(ถ้ากรอก จะใช้แทนปีงบประมาณ)</span>
+      </div>
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <label><i class="bi bi-hospital"></i> คลินิก</label>
+        <% mainClinics.forEach(([code, m]) => { %>
+          <input type="checkbox" class="btn-check" name="clinic[]" id="cl<%= code %>" value="<%= code %>" <%= clinics.includes(code) ? 'checked' : '' %>>
+          <label class="clbtn" for="cl<%= code %>" style="--c:<%= m[3] %>" title="<%= m[1] %>"><i class="bi bi-check-lg"></i> <%= m[0] %></label>
+        <% }) %>
+        <button type="button" class="btn btn-sm btn-outline-primary py-0" data-bs-toggle="collapse" data-bs-target="#clOther">
+          คลินิกอื่น ๆ <span class="badge bg-primary" id="clOtherN"><%= nOtherSel %></span></button>
+        <button type="button" class="btn btn-sm btn-link p-0" id="clAll">ทุกคลินิก / ล้าง</button>
+        <button type="button" class="btn btn-sm btn-link p-0" id="clMain">เฉพาะคลินิกหลัก</button>
+      </div>
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <label><i class="bi bi-bullseye"></i> นิยามขาดนัด</label>
+        <input type="hidden" name="m" value="1">
+        <input type="checkbox" class="btn-check" name="early" id="mdE" value="1" <%= P.wantEarly ? 'checked' : '' %>>
+        <label class="clbtn" for="mdE" style="--c:#3b82f6"><i class="bi bi-check-lg"></i> มาก่อนนัด</label>
+        <input type="checkbox" class="btn-check" name="late" id="mdL" value="1" <%= P.wantLate ? 'checked' : '' %>>
+        <label class="clbtn" for="mdL" style="--c:#f59a3c"><i class="bi bi-check-lg"></i> มาหลังนัด</label>
+        <input type="checkbox" class="btn-check" name="noshow" id="mdN" value="1" <%= P.wantNo ? 'checked' : '' %>>
+        <label class="clbtn" for="mdN" style="--c:#e5484d"><i class="bi bi-check-lg"></i> ไม่มาตามนัด</label>
+        <span class="small text-muted">เลือกได้หลายแบบ (รวม) หรืออย่างเดียว (แยก)</span>
+      </div>
+      <div class="collapse w-100 <%= nOtherSel ? 'show' : '' %>" id="clOther">
+        <div class="cl-box">
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <div class="search-box"><i class="bi bi-search"></i><input type="search" id="clSearch" class="form-control form-control-sm" placeholder="ค้นหาคลินิก..."></div>
+            <span class="small text-muted">คลินิกทั้งหมดใน HOSxP <%= nf(otherClinics.length) %> แห่ง (นอกเหนือจากคลินิกหลัก)</span>
+          </div>
+          <div class="cl-list row row-cols-1 row-cols-md-3 row-cols-xl-4 g-1">
+            <% otherClinics.forEach(([code, nm]) => { %>
+              <div class="col cl-item"><label class="form-check small m-0">
+                <input type="checkbox" class="form-check-input cl-other" name="clinic[]" value="<%= code %>" data-n="<%= (code + ' ' + nm).toLowerCase() %>" <%= clinics.includes(code) ? 'checked' : '' %>>
+                <span class="form-check-label"><%= nm %> <span class="text-muted">(<%= code %>)</span></span></label></div>
+            <% }) %>
+            <% if (!otherClinics.length) { %><div class="col small text-muted">ไม่พบรายชื่อคลินิกเพิ่มเติม</div><% } %>
+          </div>
+        </div>
+      </div>
+      <div class="d-flex align-items-center gap-2">
+        <label><i class="bi bi-calendar-week"></i> เกณฑ์ (วัน)</label>
+        <input type="number" name="grace" min="0" max="90" value="<%= grace %>" class="form-control form-control-sm" style="width:80px">
+      </div>
+      <!-- คัดกรองความเสี่ยง -->
+      <div class="w-100" id="riskBox" style="border-top:1px dashed #cfe0f3;padding-top:10px">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <label><i class="bi bi-exclamation-diamond-fill" style="color:#e5484d"></i> คัดกรองความเสี่ยง (ค่า LAB / สัญญาณชีพล่าสุด)</label>
+          <button type="button" class="btn btn-sm btn-outline-primary py-0" id="rkAdd"><i class="bi bi-plus-lg"></i> เพิ่มเงื่อนไข</button>
+          <span class="small text-muted ms-2">ตัวอย่างเกณฑ์ (แก้ไขได้):</span>
+          <button type="button" class="btn btn-sm btn-outline-danger py-0" data-rkp="egfr">eGFR &lt; 30</button>
+          <button type="button" class="btn btn-sm btn-outline-danger py-0" data-rkp="crea">Creatinine ≥ 2</button>
+          <button type="button" class="btn btn-sm btn-outline-danger py-0" data-rkp="a1c">HbA1c ≥ 9</button>
+          <button type="button" class="btn btn-sm btn-outline-danger py-0" data-rkp="fbs">FBS ≥ 250</button>
+          <button type="button" class="btn btn-sm btn-outline-danger py-0" data-rkp="bp">ความดันสูง (SBP ≥ 160 หรือ DBP ≥ 100)</button>
+          <select name="rmode" class="form-select form-select-sm ms-2" style="width:240px">
+            <option value="all" <%= riskMode === 'all' ? 'selected' : '' %>>ตรงทุกเงื่อนไข (และ)</option>
+            <option value="any" <%= riskMode === 'any' ? 'selected' : '' %>>ตรงอย่างน้อย 1 เงื่อนไข (หรือ)</option>
+          </select>
+          <button type="button" class="btn btn-sm btn-link p-0" id="rkClear">ล้างเงื่อนไข</button>
+        </div>
+        <div id="rkRows" class="mt-2"></div>
+        <div class="small text-muted">ใช้ค่าล่าสุดภายใน <%= RISK_MONTHS %> เดือน · ผู้ที่ไม่มีผลตรวจจะไม่เข้าเกณฑ์ · เลือก "LAB อื่น" แล้วพิมพ์รหัส/เลือกจากรายการได้ · ใส่ได้สูงสุด 8 เงื่อนไข</div>
+        <datalist id="labCodes"><% labList.forEach(([c, n]) => { %><option value="<%= c %>"><%= n %></option><% }) %></datalist>
+      </div>
+      <div class="ms-auto d-flex gap-2">
+        <button class="btn btn-run"><i class="bi bi-play-fill"></i> ประมวลผล</button>
+        <a class="btn btn-csv" href="<%= csvHref %>"><i class="bi bi-download"></i> ส่งออก CSV</a>
+      </div>
+    </div>
+  </form>
+
+  <% if (riskErr) { %>
+  <div class="alert alert-danger py-2 small"><i class="bi bi-exclamation-triangle-fill"></i> คัดกรองความเสี่ยงไม่สำเร็จ (แสดงข้อมูลทั้งหมดแทน): <%= riskErr %></div>
+  <% } else if (riskActive) { %>
+  <div class="alert alert-warning py-2 small d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div><i class="bi bi-funnel-fill"></i> <b>โหมดคัดกรองความเสี่ยง</b> — การ์ด KPI กราฟ แผนที่ รายงานการติดตาม และรายชื่อ แสดงเฉพาะผู้ป่วยขาดนัดที่เข้าเกณฑ์: <b><%= riskDesc %></b>
+      (<%= nf(nRiskHn) %> จาก <%= nf(nBeforeRisk) %> ราย · "นัดทั้งหมด" = นัดของกลุ่มนี้)</div>
+    <a class="btn btn-sm btn-outline-secondary" href="<%= clearRiskHref %>">ล้างตัวกรองความเสี่ยง</a>
+  </div>
+  <% } %>
+
+  <!-- ===== KPI แถวที่ 1 ===== -->
+  <div class="row g-3 mb-3">
+    <div class="col-6 col-lg-3"><div class="kcard k-blue">
+      <div class="lab"><i class="bi bi-people-fill"></i> นัดทั้งหมด</div>
+      <div class="num"><%= nf(tot.n_app) %><span class="unit">นัด</span></div>
+      <div class="note">ผู้ป่วยที่มีนัด <%= nf(hnAllCount) %> ราย</div>
+      <i class="bi bi-calendar3 ghost"></i></div></div>
+    <div class="col-6 col-lg-3"><div class="kcard k-peach">
+      <div class="lab"><i class="bi bi-person-x-fill"></i> ขาดนัด</div>
+      <div class="num"><%= nf(nMiss) %><span class="unit">นัด</span> <span style="font-size:.95rem;color:#dc2626">(<%= nf(missRate, 2) %>%)</span></div>
+      <div class="note"><%= P.modeText %></div>
+      <i class="bi bi-exclamation-triangle ghost"></i></div></div>
+    <div class="col-6 col-lg-3"><div class="kcard k-green">
+      <div class="lab"><i class="bi bi-people-fill"></i> ผู้ป่วยขาดนัดไม่ซ้ำ HN</div>
+      <div class="num"><%= nf(nMissHn) %><span class="unit">ราย</span></div>
+      <div class="note">(ขาดนัดมากกว่า 1 คลินิก <%= nf(nBoth) %> ราย)</div>
+      <i class="bi bi-person-lines-fill ghost"></i></div></div>
+    <div class="col-6 col-lg-3"><div class="kcard k-teal">
+      <div class="lab"><i class="bi bi-hospital-fill"></i> ไม่มาตามนัด (เลยกำหนด)</div>
+      <div class="num"><%= nf(tot.noshow) %><span class="unit">นัด</span></div>
+      <div class="note"><%= P.wantNo ? 'นับรวมเป็นขาดนัด' : 'ไม่นับรวมเป็นขาดนัด' %> · ยังไม่ถึงกำหนด <%= nf(tot.pending) %> นัด</div>
+      <i class="bi bi-hourglass-split ghost"></i></div></div>
+  </div>
+
+  <!-- ===== KPI แถวที่ 2: การติดตาม ===== -->
+  <div class="fu-grid <%= fuReady ? '' : 'has-warn' %> mb-3">
+    <div class="kcard k-green">
+      <div class="lab"><i class="bi bi-check-circle-fill"></i> ภาพรวมการติดตาม <span class="note ms-1">(เกณฑ์ <%= FU_TARGET %> ครั้ง/คน = 100%)</span></div>
+      <div class="d-flex align-items-center gap-3 flex-wrap mt-1">
+        <div style="font-size:2.5rem;font-weight:600;line-height:1.1"><%= nf(fuPct, 2) %>%</div>
+        <div class="flex-grow-1" style="min-width:140px">
+          <div class="progress" style="height:10px"><div class="progress-bar bg-success" style="width:<%= fuPct.toFixed(1) %>%"></div></div>
+          <div class="note mt-1">ติดตามแล้ว <%= nf(fuSum) %> / <%= nf(FU_TARGET * nMissHn) %> ครั้ง</div>
+        </div>
+      </div>
+    </div>
+    <div class="kcard k-green fu-small">
+      <div class="lab"><i class="bi bi-check-circle-fill"></i> ครบ <%= FU_TARGET %> ครั้ง</div>
+      <div class="num"><%= nf(fuDone) %><span class="unit">ราย</span></div>
+      <div class="pct" style="color:var(--ok)"><%= nf(pctOf(fuDone), 1) %>%</div>
+    </div>
+    <div class="kcard k-warn fu-small">
+      <div class="lab" style="color:#a16207"><i class="bi bi-arrow-repeat"></i> ติดตามบางส่วน</div>
+      <div class="num"><%= nf(fuPart) %><span class="unit">ราย</span></div>
+      <div class="pct" style="color:var(--warn)"><%= nf(pctOf(fuPart), 1) %>%</div>
+    </div>
+    <div class="kcard k-red fu-small">
+      <div class="lab" style="color:#b91c1c"><i class="bi bi-exclamation-circle-fill"></i> ยังไม่ได้ติดตาม</div>
+      <div class="num"><%= nf(fuNone) %><span class="unit">ราย</span></div>
+      <div class="pct" style="color:var(--bad)"><%= nf(pctOf(fuNone), 1) %>%</div>
+    </div>
+    <% if (!fuReady) { %>
+    <div class="kcard k-warn d-flex align-items-center gap-3">
+      <i class="bi bi-exclamation-triangle-fill" style="font-size:2rem;color:#d97706"></i>
+      <div><div class="fw-semibold">ไม่สามารถเชื่อมฐานข้อมูลบันทึกการติดตามได้</div>
+        <div class="note">ตรวจค่า FU_DB_* ในไฟล์ .env และดู log ของเซิร์ฟเวอร์ (sql/setup.sql)</div></div>
+    </div>
+    <% } %>
+  </div>
+
+  <!-- ===== กราฟ + สรุปคลินิก ===== -->
+  <div class="row g-3 mb-3">
+    <div class="col-lg-5"><div class="panel">
+      <div class="panel-h"><i class="bi bi-bar-chart-fill"></i> จำนวนผู้ป่วยขาดนัด รายเดือน (ตามเดือนที่นัด)</div>
+      <div class="p-3" style="height:300px"><canvas id="trend"></canvas></div>
+    </div></div>
+    <div class="col-lg-3"><div class="panel">
+      <div class="panel-h"><i class="bi bi-pie-chart-fill"></i> สถานะการนัด</div>
+      <div class="p-3 d-flex flex-wrap align-items-center gap-2" style="min-height:300px">
+        <div style="width:150px;height:150px;flex:none"><canvas id="donut"></canvas></div>
+        <div class="flex-grow-1" style="min-width:120px">
+          <% legend.forEach(([lb, n, col]) => { const pp = tot.n_app ? n / tot.n_app * 100 : 0; %>
+            <div class="legend-row"><span class="dot" style="background:<%= col %>"></span>
+              <div><%= lb %><small><%= nf(n) %> (<%= nf(pp, 2) %>%)</small></div></div>
+          <% }) %>
+        </div>
+      </div>
+    </div></div>
+    <div class="col-lg-4"><div class="panel">
+      <div class="panel-h"><i class="bi bi-hospital"></i> สรุปรายคลินิก</div>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>คลินิก</th><th class="text-end">นัดทั้งหมด</th><th class="text-end">ผู้ป่วย (HN)</th>
+            <th class="text-end">ไม่มา</th><th class="text-end" title="ยังไม่ถึงกำหนด">รอ</th><th class="text-end">มาก่อน</th><th class="text-end">มาหลัง</th><th class="text-end">ตรงนัด</th></tr></thead>
+          <tbody>
+          <% perClinic.forEach(({ c, pc, nHn }) => { const cm = meta(c); %>
+            <tr><td><span class="badge <%= cm[2] %>"><%= cm[0] %></span> <%= clinicName.get(c) || cm[1] %></td>
+              <td class="text-end"><%= nf(pc.n_app) %></td><td class="text-end"><%= nf(nHn) %></td>
+              <td class="text-end"><%= nf(pc.noshow) %></td><td class="text-end"><%= nf(pc.pending) %></td><td class="text-end"><%= nf(pc.early) %></td>
+              <td class="text-end"><%= nf(pc.late) %></td><td class="text-end"><%= nf(pc.ontime) %></td></tr>
+          <% }) %>
+          </tbody>
+          <tfoot><tr><td>รวมทั้งหมด</td><td class="text-end"><%= nf(tot.n_app) %></td><td class="text-end"><%= nf(hnAllCount) %></td>
+            <td class="text-end"><%= nf(tot.noshow) %></td><td class="text-end"><%= nf(tot.pending) %></td><td class="text-end"><%= nf(tot.early) %></td>
+            <td class="text-end"><%= nf(tot.late) %></td><td class="text-end"><%= nf(tot.ontime) %></td></tr></tfoot>
+        </table>
+      </div>
+      <div class="px-3 py-2 small text-muted">ตรงนัด = ส่วนต่างภายใน ±<%= grace %> วัน</div>
+    </div></div>
+  </div>
+
+  <!-- ===== รายชื่อผู้ป่วย ===== -->
+  <div class="panel" style="height:auto">
+    <div class="tbl-head">
+      <div class="t"><i class="bi bi-people-fill"></i> รายชื่อผู้ป่วยขาดนัด (จำนวน <%= nf(patientsCount) %> รายการ)</div>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <span class="small">ตัวกรองการติดตาม :</span>
+        <button type="button" class="pillf active" data-f="all">ทั้งหมด</button>
+        <button type="button" class="pillf" data-f="none">ยังไม่ได้ติดตาม</button>
+        <button type="button" class="pillf" data-f="part">บางส่วน</button>
+        <button type="button" class="pillf" data-f="done">ครบแล้ว</button>
+        <div class="search-box"><i class="bi bi-search"></i><input id="q" class="form-control form-control-sm" placeholder="ค้นหา HN / ชื่อ-สกุล..."></div>
+      </div>
+    </div>
+    <% if (riskErr) { %>
+    <div class="px-3 py-2 small" style="background:#ffe4e4;color:#b91c1c;border-bottom:1px solid #f5b5b5"><i class="bi bi-exclamation-triangle-fill"></i> คัดกรองตามค่า LAB/สัญญาณชีพไม่สำเร็จ: <%= riskErr %></div>
+    <% } else if (riskActive) { %>
+    <div class="px-3 py-2 small" style="background:#fff3bf;color:#7a5b00;border-bottom:1px solid #ecd46a"><i class="bi bi-funnel-fill"></i>
+      กลุ่มเสี่ยง: <b><%= riskDesc %></b> — <b><%= nf(nRiskHn) %></b> ราย จากผู้ป่วยขาดนัด <%= nf(nBeforeRisk) %> ราย (เรียงเข้าเกณฑ์มากสุดและยังไม่ได้ติดตามก่อน)</div>
+    <% } %>
+    <div class="tbl-wrap">
+      <table class="table table-hover mb-0" id="tbl">
+        <thead><tr>
+          <th>#</th><th>คลินิก</th><th>HN</th><th>ชื่อ-สกุล</th>
+          <th class="text-center">มาก่อน</th><th class="text-center">มาหลัง</th><th class="text-center">ไม่มา</th><th style="min-width:170px">การติดตาม</th>
+          <th>นัดแรกที่ขาด</th><th>นัดล่าสุดที่ขาด</th><th>มารับบริการล่าสุด</th>
+        </tr></thead>
+        <tbody>
+        <% patients.forEach((p, i) => { const cm = meta(p.clinic); %>
+          <tr class="clickable" data-hn="<%= p.hn %>" data-name="<%= p.name %>"
+              data-clinic="<%= cm[0] %>" data-clinic-name="<%= cm[1] %>"
+              data-early="<%= p.n_early %>" data-late="<%= p.n_late %>" data-noshow="<%= p.n_no %>"
+              data-first="<%= p.first %>" data-last="<%= p.last %>" data-fu="<%= p.fu %>">
+            <td class="text-muted"><%= i + 1 %></td>
+            <td><span class="badge <%= cm[2] %>"><%= cm[0] %></span> <%= cm[1] %></td>
+            <td><%= p.hn %></td>
+            <td><%= p.name %><% if (p.risk && p.risk.length) { %><div class="mt-1"><% p.risk.forEach(rk => { %><span class="badge rounded-pill me-1" style="background:#ffe0e0;color:#b91c1c;border:1px solid #f3b0b0;font-weight:500" title="ค่าล่าสุด <%= thDate(rk.dt) %>"><%= rk.t %> <%= rkFmt(rk.v) %></span><% }) %></div><% } %></td>
+            <td class="text-center"><% if (p.n_early > 0) { %><i class="bi bi-check-lg text-success"></i> <span class="small text-muted"><%= p.n_early %></span><% } else { %>-<% } %></td>
+            <td class="text-center"><% if (p.n_late > 0) { %><i class="bi bi-check-lg text-success"></i> <span class="small text-muted"><%= p.n_late %></span><% } else { %>-<% } %></td>
+            <td class="text-center"><% if (p.n_no > 0) { %><i class="bi bi-x-lg text-danger"></i> <span class="small text-muted"><%= p.n_no %></span><% } else { %>-<% } %></td>
+            <td><div class="d-flex align-items-center gap-2">
+              <div class="progress flex-fill" style="height:8px"><div class="progress-bar <%= p.fp >= 100 ? 'bg-success' : '' %>" style="width:<%= p.fp %>%;<%= p.fp > 0 && p.fp < 100 ? 'background:#2f80ed' : '' %>"></div></div>
+              <span class="small text-nowrap"><%= Math.min(p.fu, FU_TARGET) %> / <%= FU_TARGET %> · <%= p.fp %>%</span>
+            </div></td>
+            <td><%= thDate(p.first) %></td>
+            <td><%= thDate(p.last) %></td>
+            <td class="text-nowrap"><% if (p.lv_cln) { %>
+              <%= thDate(p.lv_cln) %> <span class="small text-muted">(<%= nf(p.ago) %> วัน)</span>
+              <% } else { %><span class="text-muted">ไม่มาคลินิกนี้ตั้งแต่ <%= thDate(visFrom) %></span><% } %>
+              <% if (p.lv_any && p.lv_any !== p.lv_cln) { %><div class="small text-muted">ทุกแผนก: <%= thDate(p.lv_any) %></div><% } %></td>
+          </tr>
+        <% }) %>
+        <% if (!patients.length) { %>
+          <tr><td colspan="11" class="text-center text-muted py-4">ไม่พบข้อมูล</td></tr>
+        <% } %>
+        </tbody>
+      </table>
+    </div>
+    <div id="pager" class="d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-2 border-top"></div>
+    <% if (patientsCount > LIST_LIMIT) { %>
+      <div class="p-2 small text-muted text-center">แสดง <%= LIST_LIMIT %> รายการแรก — ส่งออก CSV เพื่อดูทั้งหมด</div>
+    <% } %>
+  </div>
+</div>
+
+<!-- ===== Footer ===== -->
+<div class="site-footer">
+  <div class="container-fluid px-3 px-xl-4 d-flex flex-wrap justify-content-between gap-2">
+    <div><i class="bi bi-bar-chart-fill text-primary me-1"></i> ข้อมูลล่าสุด : <%= asOf %> <span class="text-muted small" title="<%= tmTip %>">· ประมวลผล <%= nf(tmAll, 2) %> วินาที</span></div>
+    <div><i class="bi bi-leaf-fill text-success me-1"></i> <%= SITE.hospital.footer %></div>
+  </div>
+</div>
+
+<!-- Modal รายละเอียดผู้ป่วย -->
+<div class="modal fade" id="ptModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable" style="--bs-modal-width:1200px">
+    <div class="modal-content" style="border:0;border-radius:14px">
+      <div class="pt-head">
+        <i class="bi bi-person-fill"></i>
+        <div class="flex-grow-1"><span id="ptTitle">รายละเอียดผู้ป่วย</span><span id="ptSub"></span></div>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="ptBody" style="background:#eef4fb"></div>
+      <div class="modal-footer" style="background:#eef4fb">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal"><i class="bi bi-x-circle me-1"></i> ปิด</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal แผนที่สรุปยอดรายหน่วยบริการ -->
+<div class="modal fade" id="mapModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable" style="--bs-modal-width:1300px">
+    <div class="modal-content" style="border:0;border-radius:14px">
+      <div class="pt-head">
+        <i class="bi bi-geo-alt-fill"></i>
+        <div class="flex-grow-1">สรุปยอดผู้ป่วยขาดนัด รายหน่วยบริการปฐมภูมิ — <%= SITE.area.label %>
+          <span id="mapSub">(<%= P.useRange ? thDate(start) + ' – ' + thDate(end) : 'ปีงบ ' + fy %> · <%= clinicAbbr %> · <%= P.modeText %><%= riskActive ? ' · เสี่ยง: ' + riskDesc : '' %>)</span></div>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="background:#eef4fb">
+        <div class="row g-3">
+          <div class="col-lg-8">
+            <div id="rpstMap" style="height:580px;border-radius:12px;border:1px solid #cfe0f3"></div>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
+              <div>
+                <span class="rp-leg"><i style="background:#2f80ed"></i>น้อย</span>
+                <span class="rp-leg"><i style="background:#f59a3c"></i>ปานกลาง</span>
+                <span class="rp-leg"><i style="background:#e5484d"></i>มาก</span>
+                <span class="rp-leg"><i style="background:#9aa8b6"></i>ไม่มี</span>
+                <span class="small text-muted">ตัวเลขในหมุด = ผู้ป่วยขาดนัด (HN ไม่ซ้ำ) · คลิกหมุดเพื่อดูรายชื่อ</span>
+                <label class="form-check form-switch d-inline-block m-0 ms-2 small" id="rpPolyWrap"><input class="form-check-input" type="checkbox" id="rpPolyOn" checked> <span class="form-check-label">แสดงเขตตำบล</span></label>
+              </div>
+              <% if (fuReady) { %>
+              <label class="form-check form-switch m-0 small"><input class="form-check-input" type="checkbox" id="rpEdit"> <span class="form-check-label">ปรับตำแหน่งหมุด (ลากเพื่อย้าย)</span></label>
+              <% } %>
+            </div>
+          </div>
+          <div class="col-lg-4">
+            <div class="mp" style="height:auto">
+              <div class="mp-h mp-blue"><i class="bi bi-list-ol"></i> สรุปรายหน่วยบริการ</div>
+              <div class="table-responsive"><table class="table table-sm mb-0">
+                <thead><tr><th>หน่วยบริการ</th><th class="text-end">ราย</th><th class="text-end">นัด</th><th class="text-end">ยังไม่ติดตาม</th></tr></thead>
+                <tbody id="rpList"></tbody></table></div>
+              <div class="small px-3 py-2" id="rpNote"></div>
+            </div>
+            <button type="button" class="btn btn-csv btn-sm w-100 mt-2" id="rpAllXls"><i class="bi bi-file-earmark-excel-fill me-1"></i> ส่งออก Excel ทุกหน่วย (1 ชีต/หน่วย)</button>
+            <div class="small text-muted mt-2">พื้นที่รับผิดชอบจับคู่จาก ตำบล/หมู่ ที่อยู่ในทะเบียนผู้ป่วย (HOSxP) ตามที่ตั้งไว้ใน config/site.json (area)</div>
+          </div>
+        </div>
+
+        <div class="mp mt-3" id="rpPtPanel" style="display:none;height:auto">
+          <div class="mp-h mp-blue flex-wrap">
+            <i class="bi bi-people-fill"></i> <span id="rpPtTitle"></span>
+            <div class="ms-auto d-flex flex-wrap align-items-center gap-2">
+              <div class="search-box"><i class="bi bi-search"></i><input id="rpPtQ" class="form-control form-control-sm" style="width:200px" placeholder="ค้นหา HN / ชื่อ..."></div>
+              <label class="form-check form-switch m-0 small"><input class="form-check-input" type="checkbox" id="rpPtNone"> <span class="form-check-label">เฉพาะยังไม่ได้ติดตาม</span></label>
+              <button type="button" class="btn btn-sm btn-success" id="rpPtXls"><i class="bi bi-file-earmark-excel-fill me-1"></i> ส่งออก Excel</button>
+              <button type="button" class="btn btn-sm btn-light" id="rpPtClose" title="ปิด"><i class="bi bi-x-lg"></i></button>
+            </div>
+          </div>
+          <div class="table-responsive" style="max-height:420px">
+            <table class="table table-sm table-hover mb-0">
+              <thead style="position:sticky;top:0"><tr><th>#</th><th>HN</th><th>ชื่อ-สกุล</th><th>คลินิก</th><th>หมู่</th><th>เบอร์โทร</th>
+                <th>ขาดนัด (นัด)</th><th>นัดล่าสุดที่ขาด</th><th>ติดตามแล้ว</th></tr></thead>
+              <tbody id="rpPtBody"></tbody>
+            </table>
+          </div>
+          <div class="small text-muted px-3 py-2" id="rpPtFoot"></div>
+        </div>
+      </div>
+      <div class="modal-footer" style="background:#eef4fb">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal"><i class="bi bi-x-circle me-1"></i> ปิด</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal รายงานผู้ที่ได้รับการติดตามแล้ว -->
+<div class="modal fade" id="fuRepModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable" style="--bs-modal-width:1300px">
+    <div class="modal-content" style="border:0;border-radius:14px">
+      <div class="pt-head">
+        <i class="bi bi-clipboard2-check-fill"></i>
+        <div class="flex-grow-1">รายงานผู้ที่ได้รับการติดตามแล้ว
+          <span style="font-size:1rem;font-weight:500">(<%= thDate(start) %> – <%= thDate(end) %> · <%= clinicAbbr %>)</span></div>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" style="background:#eef4fb">
+        <div class="row g-3 mb-3">
+          <div class="col-6 col-lg-3"><div class="kcard k-green"><div class="lab">ผู้ป่วยที่ติดตามแล้ว</div>
+            <div class="num"><%= nf(fuHnCount) %><span class="unit">ราย</span></div>
+            <div class="note">จากขาดนัด <%= nf(nMissHn) %> ราย (<%= nf(pctOf(fuHnCount), 1) %>%)</div></div></div>
+          <div class="col-6 col-lg-3"><div class="kcard k-blue"><div class="lab">จำนวนครั้งที่ติดตาม</div>
+            <div class="num"><%= nf(fuLog.length) %><span class="unit">ครั้ง</span></div></div></div>
+          <div class="col-lg-3"><div class="kcard k-teal"><div class="lab">แยกตามผล</div>
+            <% fuByResult.forEach(([k, n]) => { %><div class="small"><%= k %>: <b><%= nf(n) %></b></div><% }) %>
+            <% if (!fuByResult.length) { %><div class="small text-muted">-</div><% } %></div></div>
+          <div class="col-lg-3"><div class="kcard k-peach"><div class="lab">แยกตามช่องทาง</div>
+            <% fuByMethod.forEach(([k, n]) => { %><div class="small"><%= k %>: <b><%= nf(n) %></b></div><% }) %>
+            <% if (!fuByMethod.length) { %><div class="small text-muted">-</div><% } %></div></div>
+        </div>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <div class="search-box"><i class="bi bi-search"></i><input id="fuRepQ" class="form-control form-control-sm" placeholder="ค้นหา HN / ชื่อ / ผู้ติดตาม..."></div>
+          <a class="btn btn-csv btn-sm" href="<%= fuCsvHref %>"><i class="bi bi-download"></i> ส่งออก CSV</a>
+        </div>
+        <div class="table-responsive bg-white rounded border">
+          <table class="table table-sm table-hover mb-0" id="fuRepTbl">
+            <thead><tr><th>#</th><th>HN</th><th>ชื่อ-สกุล</th><th>คลินิก</th><th class="text-center">ขาดนัด</th>
+              <th>วันที่ติดตาม</th><th>ช่องทาง</th><th>ผลการติดตาม</th><th>นัดใหม่</th><th>ผู้ติดตาม</th><th>หมายเหตุ</th></tr></thead>
+            <tbody>
+            <% fuLog.forEach((r, i) => { const ri = FU_RESULTS.indexOf(r.result);
+                 const rc = ri === 0 ? 'rs-ok' : (ri === 1 || ri === 2) ? 'rs-warn' : 'rs-bad'; %>
+              <tr><td class="text-muted"><%= i + 1 %></td><td><%= r.hn %></td><td><%= r.name %></td>
+                <td><%= r.clinics %></td><td class="text-center"><%= r.n_miss %></td>
+                <td class="text-nowrap"><%= thDate(r.date) %></td><td><%= r.method %></td>
+                <td><span class="rs <%= rc %>"><%= r.result %></span></td>
+                <td class="text-nowrap"><%= thDate(r.new) %></td><td><%= r.staff || '-' %></td><td><%= r.note || '' %></td></tr>
+            <% }) %>
+            <% if (!fuLog.length) { %><tr><td colspan="11" class="text-center text-muted py-4">ยังไม่มีบันทึกการติดตามในช่วงนี้</td></tr><% } %>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer" style="background:#eef4fb">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal"><i class="bi bi-x-circle me-1"></i> ปิด</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal SQL -->
+<div class="modal fade" id="sqlModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title">SQL หลักและนิยาม</h5>
+      <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body">
+      <p class="small">นับเฉพาะ visit ที่บันทึกคลินิกเดียวกับนัด (clinic_visit) · นัดซ้ำ (HN+คลินิก+วันนัดเดียวกัน) นับครั้งเดียว · จัดสถานะตามลำดับด้านล่าง</p>
+      <ul class="small">
+        <li>ตรงนัด: มาคลินิกในช่วง วันนัด ±<%= grace %> วัน</li>
+        <li>มาก่อนนัด: มาคลินิกหลังวันทำนัด แต่ก่อนวันนัดเกิน <%= grace %> วัน (และไม่มาในช่วงตรงนัด)</li>
+        <li>มาหลังนัด: มาคลินิกหลังวันนัดเกิน <%= grace %> วัน</li>
+        <li>ไม่มาตามนัด: เลยวันนัด + <%= grace %> วันแล้ว ยังไม่มาคลินิกเลย</li>
+        <li>ยังไม่ถึงกำหนด: ยังไม่เลยวันนัด + <%= grace %> วัน (ไม่นับเป็นขาดนัด)</li>
+        <li>นิยามที่เลือก: <b><%= P.modeText %></b></li>
+      </ul>
+      <pre class="sql"><%= SQL_BASE %></pre>
+    </div>
+  </div></div>
+</div>
+
+<script type="application/json" id="boot"><%- bootJson %></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="static/app.js"></script>
+</body>
+</html>

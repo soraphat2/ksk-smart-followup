@@ -1,0 +1,245 @@
+/**
+ * ค่าตั้งระบบ
+ *  - config/settings.json : การเชื่อมต่อฐานข้อมูล, session, การเข้าสู่ระบบ (มีรหัสผ่าน — ห้ามขึ้น git)
+ *                           สร้างโดยหน้าติดตั้งครั้งแรก (/setup)
+ *  - config/site.json     : ข้อมูลเฉพาะโรงพยาบาล (ชื่อ, คลินิก, รหัส LAB, รหัสยา, พื้นที่ รพ.สต.)
+ *  - ตัวแปรใน .env / environment มีผล "ทับ" ค่าใน settings.json (รองรับการติดตั้งแบบเดิม)
+ *
+ * ค่าทั้งหมดเป็น `export let` แล้วถูกกำหนดใหม่ใน applyConfig() — โมดูลอื่นอ่านค่าล่าสุดได้เสมอ
+ * (ใช้ตอนหน้าติดตั้งบันทึกค่าแล้วเปิดระบบต่อทันทีโดยไม่ต้องรีสตาร์ท)
+ */
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+export const ROOT = path.resolve(__dirname, '..');
+export const CONFIG_DIR = path.join(ROOT, 'config');
+export const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json');
+export const SITE_FILE = path.join(CONFIG_DIR, 'site.json');
+
+/* ====================== ชนิดข้อมูล ====================== */
+export interface DbConf { host: string; port: number; database: string; user: string; password: string }
+export type AuthMode = 'hosxp' | 'local';
+export interface Settings {
+  server: { port: number; host: string; sessionSecret: string; sessionHours: number; cookieSecure: boolean; trustProxy: boolean };
+  hosxp: DbConf;
+  followup: DbConf & { tablePrefix: string; autoCreate: boolean };
+  auth: { modes: AuthMode[]; allowUsers: string[]; allowGroups: string[]; groupColumn: string; recheckMinutes: number };
+}
+export interface SiteClinic { code: string; abbr: string; name: string; color: string }
+export interface SiteUnit { code: string; name: string; tmb: string }
+export interface Site {
+  appName: string;
+  hospital: { name: string; shortName: string; footer: string };
+  clinics: SiteClinic[];
+  /** key => { ชื่อ, หน่วย, รหัส lab_items_code } — key ใช้ภายใน (FBS, HBA1C, ...) */
+  labs: Record<string, { label: string; unit: string; codes: string[] }>;
+  htCheck: { enabled: boolean; clinic: string; icd: string; drugs: Record<string, string> };
+  area: {
+    label: string; chw: string; amp: string; center: [number, number]; zoom: number; geojson: string;
+    units: SiteUnit[];
+    /** รหัสตำบล 2 หลัก => [{ unit: รหัสหน่วย, moo: '*' ทั้งตำบล หรือ [หมู่ที่] }] */
+    map: Record<string, Array<{ unit: string; moo: '*' | number[] }>>;
+  };
+  followup: { target: number; methods: string[]; results: string[] };
+  defaults: { grace: number };
+}
+
+/* ====================== ค่าเริ่มต้น ====================== */
+export const DEFAULT_LABS: Site['labs'] = {
+  FBS: { label: 'FBS / Glucose', unit: 'mg/dL', codes: [] },
+  HBA1C: { label: 'HbA1c', unit: '%', codes: [] },
+  CHOL: { label: 'Cholesterol', unit: 'mg/dL', codes: [] },
+  TG: { label: 'Triglyceride', unit: 'mg/dL', codes: [] },
+  HDL: { label: 'HDL-C', unit: 'mg/dL', codes: [] },
+  LDL: { label: 'LDL-C', unit: 'mg/dL', codes: [] },
+  CREA: { label: 'Creatinine', unit: 'mg/dL', codes: [] },
+  EGFR: { label: 'eGFR', unit: 'mL/min', codes: [] },
+  BUN: { label: 'BUN', unit: 'mg/dL', codes: [] },
+  URIC: { label: 'Uric acid', unit: 'mg/dL', codes: [] },
+  MALB: { label: 'Urine microalbumin', unit: '', codes: [] },
+  UPCR: { label: 'UPCR', unit: '', codes: [] },
+};
+export function defaultSite(): Site {
+  return {
+    appName: 'KSK Smart Follow-up',
+    hospital: { name: 'โรงพยาบาล', shortName: 'รพ.', footer: 'KSK Smart Follow-up · ต้นฉบับพัฒนาโดย กลุ่มงานสุขภาพดิจิทัล โรงพยาบาลเขาสวนกวาง' },
+    clinics: [],
+    labs: JSON.parse(JSON.stringify(DEFAULT_LABS)),
+    htCheck: { enabled: false, clinic: '', icd: 'I10', drugs: {} },
+    area: { label: 'เขตรับผิดชอบ', chw: '', amp: '', center: [13.75, 100.5], zoom: 10, geojson: '', units: [], map: {} },
+    followup: {
+      target: 2,
+      methods: ['โทรศัพท์', 'LINE', 'SMS', 'เยี่ยมบ้าน/อสม.', 'จดหมาย'],
+      results: ['ติดต่อได้ - รับทราบ/จะมา', 'ติดต่อได้ - ไม่สะดวกมา', 'ติดต่อไม่ได้', 'เบอร์ผิด/ไม่มีเบอร์', 'ย้ายที่อยู่', 'เสียชีวิต'],
+    },
+    defaults: { grace: 14 },
+  };
+}
+export function defaultSettings(): Settings {
+  return {
+    server: { port: 3000, host: '0.0.0.0', sessionSecret: '', sessionHours: 8, cookieSecure: false, trustProxy: false },
+    hosxp: { host: '', port: 3306, database: 'hos', user: '', password: '' },
+    followup: { host: '', port: 3306, database: 'ksk_followup', user: '', password: '', tablePrefix: '', autoCreate: true },
+    auth: { modes: ['hosxp', 'local'], allowUsers: [], allowGroups: [], groupColumn: 'groupname', recheckMinutes: 15 },
+  };
+}
+
+/* ====================== ค่าที่โมดูลอื่นใช้ ====================== */
+export type ClinicMeta = [abbr: string, name: string, badge: string, color: string];
+export const OTHER_PALETTE = ['#0ea5e9', '#ec4899', '#84cc16', '#f43f5e', '#a855f7', '#eab308', '#06b6d4', '#f97316', '#64748b', '#10b981'];
+export const CLINIC_PALETTE = ['#2f80ed', '#f59a3c', '#8b5cf6', '#14b8a6', '#e5484d', '#0ea5e9', '#84cc16', '#ec4899'];
+
+export let SETTINGS: Settings = defaultSettings();
+export let SITE: Site = defaultSite();
+export let cfg = { port: 3000, host: '0.0.0.0', sessionSecret: '', sessionHours: 8, cookieSecure: false, trustProxy: false,
+  hos: SETTINGS.hosxp as DbConf, fu: SETTINGS.followup as DbConf };
+export let fuCfg = { prefix: '', autoCreate: true };
+export let authCfg = SETTINGS.auth;
+export let CLINICS = new Map<string, ClinicMeta>();
+export let RPST_CHW = '';
+export let RPST_AMP = '';
+export let RPST_UNITS: Array<[code: string, name: string, tmb: string]> = [];
+export let RPST_AREA: Record<string, Array<[string, '*' | number[]]>> = {};
+export let RISK_LABS: Record<string, [label: string, unit: string, codes: string[]]> = {};
+export let HT_DRUGS: Record<string, string> = {};
+export let HT_CLINIC = '';
+export let HT_ICD = 'I10';
+export let FU_TARGET = 2;
+export let FU_METHODS: string[] = [];
+export let FU_RESULTS: string[] = [];
+export let DEFAULT_GRACE = 14;
+
+export const LIST_LIMIT = 3000;
+export const RISK_MONTHS = 24;
+// key => [ชื่อ, หน่วย, คอลัมน์ opdscreen] — คอลัมน์ต้องมาจากรายการนี้เท่านั้น (ใช้ประกอบ SQL)
+export const RISK_VITALS: Record<string, [label: string, unit: string, column: string]> = {
+  SBP: ['SBP (ความดันตัวบน)', 'mmHg', 'bps'],
+  DBP: ['DBP (ความดันตัวล่าง)', 'mmHg', 'bpd'],
+  PULSE: ['ชีพจร', 'ครั้ง/นาที', 'pulse'],
+  RR: ['อัตราหายใจ', 'ครั้ง/นาที', 'rr'],
+  TEMP: ['อุณหภูมิ', '°C', 'temperature'],
+  SPO2: ['SpO₂', '%', 'spo2'],
+  BW: ['น้ำหนัก', 'กก.', 'bw'],
+  HT: ['ส่วนสูง', 'ซม.', 'height'],
+  BMI: ['BMI', 'กก./ม²', 'bmi'],
+  WAIST: ['รอบเอว', 'ซม.', 'waist'],
+};
+export const RISK_OPS: Record<string, string> = { ge: '≥', gt: '>', le: '≤', lt: '<', eq: '=', between: 'ระหว่าง' };
+export const TH_MON: Record<string, string> = {
+  '01': 'ม.ค.', '02': 'ก.พ.', '03': 'มี.ค.', '04': 'เม.ย.', '05': 'พ.ค.', '06': 'มิ.ย.',
+  '07': 'ก.ค.', '08': 'ส.ค.', '09': 'ก.ย.', '10': 'ต.ค.', '11': 'พ.ย.', '12': 'ธ.ค.',
+};
+export const TH_FULL = ['', 'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+
+/* ====================== โหลด / ตรวจ / บันทึก ====================== */
+function readJson<T>(file: string): Partial<T> | null {
+  if (!fs.existsSync(file)) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (e) { throw new Error(`อ่านไฟล์ ${path.relative(ROOT, file)} ไม่ได้: ${e instanceof Error ? e.message : e}`); }
+}
+/** รวมค่าแบบลึก: ค่าใน b ทับ a (array ทับทั้งก้อน) */
+function merge<T>(a: T, b: unknown): T {
+  if (b === undefined || b === null) return a;
+  if (typeof b !== 'object' || Array.isArray(b)) return b as T;
+  const out: Record<string, unknown> = { ...(a as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(b as Record<string, unknown>)) {
+    const cur = out[k];
+    out[k] = cur && typeof cur === 'object' && !Array.isArray(cur) && v && typeof v === 'object' && !Array.isArray(v) ? merge(cur, v) : v;
+  }
+  return out as T;
+}
+const E = (n: string) => { const v = process.env[n]; return v !== undefined && v !== '' ? v : undefined; };
+const list = (s: string) => s.split(',').map(x => x.trim()).filter(Boolean);
+
+/** ค่าจาก environment / .env ทับ settings.json (การติดตั้งแบบเดิมที่ใช้ .env ยังทำงานได้) */
+function envOverrides(s: Settings): Settings {
+  const o = JSON.parse(JSON.stringify(s)) as Settings;
+  const num = (n: string, cur: number) => (E(n) !== undefined ? Number(E(n)) : cur);
+  const bool = (n: string, cur: boolean) => (E(n) !== undefined ? E(n) === '1' : cur);
+  const str = (n: string, cur: string) => E(n) ?? cur;
+  o.server.port = num('PORT', o.server.port);
+  o.server.host = str('HOST', o.server.host);
+  o.server.sessionSecret = str('SESSION_SECRET', o.server.sessionSecret);
+  o.server.sessionHours = num('SESSION_HOURS', o.server.sessionHours);
+  o.server.cookieSecure = bool('COOKIE_SECURE', o.server.cookieSecure);
+  o.server.trustProxy = bool('TRUST_PROXY', o.server.trustProxy);
+  for (const [k, pre] of [['hosxp', 'HOS_DB_'], ['followup', 'FU_DB_']] as const) {
+    o[k].host = str(pre + 'HOST', o[k].host);
+    o[k].port = num(pre + 'PORT', o[k].port);
+    o[k].database = str(pre + 'NAME', o[k].database);
+    o[k].user = str(pre + 'USER', o[k].user);
+    o[k].password = process.env[pre + 'PASS'] !== undefined && E(pre + 'USER') !== undefined ? (process.env[pre + 'PASS'] ?? '') : o[k].password;
+  }
+  if (process.env.FU_TABLE_PREFIX !== undefined) o.followup.tablePrefix = process.env.FU_TABLE_PREFIX;
+  o.followup.autoCreate = bool('FU_AUTO_CREATE', o.followup.autoCreate);
+  if (E('AUTH_MODE')) o.auth.modes = list(E('AUTH_MODE')!).map(x => x.toLowerCase()) as AuthMode[];
+  if (process.env.HOSXP_ALLOW_USERS !== undefined) o.auth.allowUsers = list(process.env.HOSXP_ALLOW_USERS);
+  if (process.env.HOSXP_ALLOW_GROUPS !== undefined) o.auth.allowGroups = list(process.env.HOSXP_ALLOW_GROUPS);
+  o.auth.groupColumn = str('HOSXP_GROUP_COLUMN', o.auth.groupColumn);
+  o.auth.recheckMinutes = num('HOSXP_RECHECK_MINUTES', o.auth.recheckMinutes);
+  return o;
+}
+
+/** ตรวจค่าที่จำเป็น — คืนรายการปัญหา (ว่าง = ใช้งานได้) */
+export function validateSettings(s: Settings): string[] {
+  const err: string[] = [];
+  if (!s.hosxp.host) err.push('ยังไม่ได้ระบุ host ของฐาน HOSxP');
+  if (!s.hosxp.user) err.push('ยังไม่ได้ระบุผู้ใช้ฐาน HOSxP');
+  if (!s.followup.host) err.push('ยังไม่ได้ระบุ host ของฐานบันทึกการติดตาม');
+  if (!s.followup.user) err.push('ยังไม่ได้ระบุผู้ใช้ฐานบันทึกการติดตาม');
+  if (!/^[A-Za-z0-9_$]{1,64}$/.test(s.hosxp.database)) err.push('ชื่อฐาน HOSxP ไม่ถูกต้อง');
+  if (!/^[A-Za-z0-9_$]{1,64}$/.test(s.followup.database)) err.push('ชื่อฐานบันทึกการติดตามไม่ถูกต้อง');
+  if (!/^[A-Za-z0-9_]{0,20}$/.test(s.followup.tablePrefix)) err.push('คำนำหน้าตารางใช้ได้เฉพาะ a-z 0-9 _ ไม่เกิน 20 ตัว');
+  if (!s.auth.modes.length || s.auth.modes.some(m => m !== 'hosxp' && m !== 'local')) err.push('วิธีเข้าสู่ระบบต้องเป็น hosxp และ/หรือ local');
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(s.auth.groupColumn)) err.push('ชื่อคอลัมน์กลุ่มของ opduser ไม่ถูกต้อง');
+  if (s.server.sessionSecret.length < 32) err.push('SESSION_SECRET ต้องยาวอย่างน้อย 32 ตัวอักษร');
+  return err;
+}
+
+/** ระบบตั้งค่าแล้วหรือยัง (มี settings.json หรือกำหนดผ่าน .env) */
+export function isConfigured(): boolean {
+  return fs.existsSync(SETTINGS_FILE) || !!E('HOS_DB_HOST');
+}
+
+/** กำหนดค่าทั้งหมดให้โมดูลอื่นใช้ */
+export function applyConfig(settings: Settings, site: Site) {
+  SETTINGS = settings;
+  SITE = site;
+  cfg = { ...settings.server, hos: settings.hosxp, fu: settings.followup };
+  fuCfg = { prefix: settings.followup.tablePrefix, autoCreate: settings.followup.autoCreate };
+  authCfg = { ...settings.auth, allowUsers: settings.auth.allowUsers.map(u => u.toLowerCase()) };
+  const badge: Record<string, string> = { DM: 'badge-dm', HT: 'badge-ht', AS: 'badge-as', COPD: 'badge-copd' };
+  CLINICS = new Map(site.clinics.map((c, i) => [String(c.code),
+    [c.abbr, c.name, badge[c.abbr] ?? 'badge-other', c.color || CLINIC_PALETTE[i % CLINIC_PALETTE.length]] as ClinicMeta]));
+  RPST_CHW = site.area.chw; RPST_AMP = site.area.amp;
+  RPST_UNITS = site.area.units.map(u => [u.code, u.name, u.tmb]);
+  RPST_AREA = Object.fromEntries(Object.entries(site.area.map).map(([t, a]) => [t, a.map(x => [x.unit, x.moo] as [string, '*' | number[]])]));
+  RISK_LABS = Object.fromEntries(Object.entries(site.labs).filter(([, v]) => v.codes.length)
+    .map(([k, v]) => [k, [v.label, v.unit, v.codes.map(String)]]));
+  HT_DRUGS = site.htCheck.enabled ? site.htCheck.drugs : {};
+  HT_CLINIC = site.htCheck.enabled ? site.htCheck.clinic : '';
+  HT_ICD = (site.htCheck.icd || 'I10').toUpperCase();
+  FU_TARGET = site.followup.target; FU_METHODS = site.followup.methods; FU_RESULTS = site.followup.results;
+  DEFAULT_GRACE = site.defaults.grace;
+}
+
+/** โหลดค่าจากไฟล์ + environment; โยน error เมื่อค่าไม่ครบ */
+export function loadConfig(): { settings: Settings; site: Site } {
+  const settings = envOverrides(merge(defaultSettings(), readJson<Settings>(SETTINGS_FILE)));
+  const site = merge(defaultSite(), readJson<Site>(SITE_FILE));
+  const err = validateSettings(settings);
+  if (err.length) throw new Error('ค่าตั้งระบบไม่ครบ:\n  - ' + err.join('\n  - '));
+  applyConfig(settings, site);
+  return { settings, site };
+}
+
+/** บันทึกไฟล์ค่าตั้ง (ไฟล์ settings เก็บรหัสผ่าน: จำกัดสิทธิ์ไฟล์บนระบบที่รองรับ) */
+export function saveConfig(settings: Settings, site: Site) {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true });
+  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(SITE_FILE, JSON.stringify(site, null, 2), 'utf8');
+}
+
+export const newSecret = () => crypto.randomBytes(48).toString('hex');

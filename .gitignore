@@ -1,0 +1,12 @@
+# dependencies / build
+node_modules/
+dist/
+*.log
+
+# ค่าตั้งของแต่ละโรงพยาบาล — มีรหัสผ่าน ห้ามขึ้น git
+.env
+.env.*
+!.env.example
+config/settings.json
+config/site.json
+config/SETUP_CODE.txt

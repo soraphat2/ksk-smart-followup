@@ -1,0 +1,153 @@
+/* หน้าเข้าสู่ระบบ KSK Smart Follow-up — โทนเขียว */
+:root {
+  --g-900:#0b5a2e; --g-800:#0f6b3a; --g-700:#137a42; --g-600:#1a9a4a; --g-500:#1f9d55;
+  --g-200:#cdeedb; --g-100:#e8f7ee; --ink:#163b2b; --muted:#6b7c74; --line:#d8e6de;
+}
+* { box-sizing:border-box; }
+html, body { margin:0; min-height:100%; }
+body {
+  font-family:'Prompt', sans-serif; color:var(--ink); min-height:100vh; overflow-x:hidden; position:relative;
+  background:
+    radial-gradient(1200px 600px at 75% -10%, rgba(255,255,255,.9), transparent 60%),
+    linear-gradient(170deg, #dff1fb 0%, #eef9f6 42%, #e3f5ea 100%);
+}
+
+/* ---------- ฉากหลัง ---------- */
+.sky { position:fixed; inset:0; pointer-events:none; z-index:0; }
+.cloud { position:absolute; border-radius:999px; background:#fff; opacity:.75; filter:blur(2px); }
+.cloud::before, .cloud::after { content:''; position:absolute; background:#fff; border-radius:50%; }
+.c1 { width:220px; height:54px; top:9%; left:4%; }
+.c1::before { width:96px; height:96px; left:34px; top:-48px; } .c1::after { width:70px; height:70px; left:112px; top:-30px; }
+.c2 { width:180px; height:44px; top:6%; left:52%; opacity:.6; }
+.c2::before { width:76px; height:76px; left:30px; top:-40px; } .c2::after { width:56px; height:56px; left:94px; top:-24px; }
+.c3 { width:240px; height:50px; top:30%; right:-60px; opacity:.55; }
+.c3::before { width:90px; height:90px; left:40px; top:-46px; }
+.waves { position:fixed; left:0; right:0; bottom:0; width:100%; height:26vh; min-height:150px; z-index:0; pointer-events:none; }
+.pulse-deco { position:fixed; right:36px; bottom:18px; width:230px; z-index:1; opacity:.95; pointer-events:none; }
+
+/* ---------- โครงหน้า ---------- */
+.wrap {
+  position:relative; z-index:2; max-width:1280px; margin:0 auto; min-height:calc(100vh - 40px);
+  display:grid; grid-template-columns:1.35fr minmax(360px, .85fr); gap:40px; align-items:center;
+  padding:40px 40px 90px;
+}
+
+/* ---------- แบรนด์ ---------- */
+.brand { display:flex; align-items:center; gap:22px; }
+.logo { width:118px; flex:none; filter:drop-shadow(0 6px 14px rgba(15,122,61,.25)); }
+.brand .t1 { font-size:clamp(1.4rem, 2.2vw, 2.05rem); font-weight:600; color:var(--g-900); line-height:1.25; }
+.brand .t2 { font-size:clamp(2rem, 3.6vw, 3.3rem); font-weight:600; line-height:1.1; letter-spacing:-.5px; }
+.brand .t2 b { color:var(--g-900); font-weight:700; }
+.brand .t2 span { color:var(--g-600); }
+.swoosh { display:block; width:100%; height:18px; margin-top:6px; }
+.tagline { font-style:italic; font-weight:500; color:var(--g-900); font-size:clamp(1.05rem, 1.6vw, 1.45rem); margin:14px 0 0 140px; }
+
+/* ---------- ฉากมาสคอต ---------- */
+.scene { position:relative; height:460px; margin-top:10px; }
+.robot { position:absolute; left:10px; bottom:-14px; height:440px; width:auto; filter:drop-shadow(0 18px 24px rgba(11,90,46,.18)); animation:float 5s ease-in-out infinite; }
+@keyframes float { 0%,100% { transform:translateY(0); } 50% { transform:translateY(-8px); } }
+.scene::after {   /* เนินหญ้าสีเขียวบังขาหุ่น (เหมือนภาพต้นแบบ) */
+  content:''; position:absolute; left:-40px; bottom:-56px; width:500px; height:130px; z-index:1; pointer-events:none;
+  background:radial-gradient(closest-side, #2fae64 0 42%, rgba(80,190,125,.9) 52%, rgba(127,211,155,.55) 72%, rgba(201,236,213,0) 100%);
+}
+.arcs { position:absolute; left:260px; top:10px; width:420px; height:270px; }
+.bubble {
+  position:absolute; width:96px; height:96px; border-radius:50%; background:rgba(255,255,255,.92);
+  display:flex; align-items:center; justify-content:center; color:var(--g-600); font-size:2.6rem;
+  box-shadow:0 10px 24px rgba(11,90,46,.15), inset 0 0 0 6px rgba(205,238,219,.6);
+}
+.bubble .mini { position:absolute; right:18px; bottom:18px; font-size:1.15rem; color:var(--g-800); background:#fff; border-radius:50%; }
+.bubble .dot { position:absolute; top:14px; right:16px; width:22px; height:22px; border-radius:50%; background:#e5484d; color:#fff; font-size:.85rem; font-style:normal; font-weight:700; display:flex; align-items:center; justify-content:center; }
+.b1 { left:330px; top:20px; } .b2 { left:470px; top:40px; width:86px; height:86px; font-size:2.2rem; } .b3 { left:560px; top:150px; width:84px; height:84px; font-size:2.2rem; }
+.features {
+  z-index:2; position:absolute; left:340px; bottom:30px; list-style:none; margin:0; padding:20px 26px; min-width:330px;
+  background:rgba(255,255,255,.82); backdrop-filter:blur(6px); border-radius:20px; box-shadow:0 12px 30px rgba(11,90,46,.12);
+}
+.features li { display:flex; align-items:center; gap:14px; font-size:1.12rem; font-weight:500; padding:6px 0; }
+.features i { color:var(--g-600); font-size:1.5rem; }
+
+/* ---------- กล่องเข้าสู่ระบบ ---------- */
+.card {
+  background:#fff; border-radius:30px; padding:34px 40px 28px; text-align:center;
+  box-shadow:0 30px 60px rgba(11,90,46,.14), 0 2px 6px rgba(11,90,46,.06); border:1px solid rgba(31,157,85,.08);
+}
+.badge-icon {
+  position:relative; width:150px; height:150px; margin:0 auto 14px; border-radius:50%;
+  background:radial-gradient(circle at 50% 45%, #f4fcf7 0 58%, var(--g-100) 59% 100%);
+  box-shadow:inset 0 0 0 6px #e0f4e8; display:flex; align-items:center; justify-content:center;
+}
+.badge-icon > .bi-people-fill { font-size:4.4rem; color:var(--g-600); margin:-10px 18px 0 0; }
+.badge-icon .cal {
+  position:absolute; right:22px; bottom:26px; width:56px; height:56px; border-radius:12px; background:#fff;
+  display:flex; align-items:center; justify-content:center; color:var(--g-800); font-size:2.1rem;
+}
+.badge-icon .clk { position:absolute; right:-8px; bottom:-8px; font-size:1.4rem; background:#fff; border-radius:50%; color:var(--g-800); }
+.card h1 { margin:0; font-size:2.1rem; font-weight:700; color:var(--g-900); }
+.card .sub { font-size:1.55rem; font-weight:600; color:var(--g-600); margin-top:2px; }
+.divider { width:100%; height:26px; margin:10px 0 20px; }
+
+.alert { text-align:left; background:#fff0f0; border:1px solid #f6c2c2; color:#b42318; border-radius:12px; padding:10px 14px; font-size:.92rem; margin-bottom:14px; }
+.field {
+  display:flex; align-items:center; gap:14px; border:1.5px solid var(--line); border-radius:14px; padding:0 16px;
+  height:58px; margin-bottom:14px; background:#fff; transition:border-color .15s, box-shadow .15s; cursor:text;
+}
+.field:focus-within { border-color:var(--g-500); box-shadow:0 0 0 4px rgba(31,157,85,.13); }
+.field > .bi { font-size:1.45rem; color:var(--g-900); }
+.field input { flex:1; border:0; outline:0; font:inherit; font-size:1.05rem; color:var(--ink); background:transparent; min-width:0; }
+.field input::placeholder { color:#7a8a83; }
+.eye { border:0; background:transparent; color:#46574f; font-size:1.35rem; cursor:pointer; padding:6px; border-radius:8px; }
+.eye:hover { background:var(--g-100); }
+.eye:focus-visible, .btn-login:focus-visible { outline:3px solid rgba(31,157,85,.45); outline-offset:2px; }
+.btn-login {
+  width:100%; height:60px; margin-top:6px; border:0; border-radius:14px; cursor:pointer;
+  background:linear-gradient(180deg, #23a85c, #178a47); color:#fff; font:inherit; font-size:1.25rem; font-weight:600;
+  display:flex; align-items:center; justify-content:center; gap:12px; box-shadow:0 10px 20px rgba(23,138,71,.28);
+  transition:transform .08s, filter .15s;
+}
+.btn-login:hover { filter:brightness(1.06); } .btn-login:active { transform:translateY(1px); }
+.btn-login .bi { font-size:1.5rem; }
+.btn-login[disabled] { filter:grayscale(.3) brightness(.95); cursor:progress; }
+.or { display:flex; align-items:center; gap:14px; color:var(--muted); font-size:.9rem; margin:20px 0 12px; }
+.or::before, .or::after { content:''; flex:1; height:1px; background:var(--line); }
+.hosxp-note {
+  display:flex; align-items:center; justify-content:center; gap:10px; border:1.5px solid #b9dcc8; border-radius:14px;
+  padding:12px 14px; color:var(--g-900); font-weight:500; background:#f7fcf9;
+}
+.hosxp-note .bi { color:var(--g-600); font-size:1.35rem; }
+.pdpa { margin-top:16px; font-size:.8rem; color:var(--muted); }
+.foot { position:fixed; left:24px; bottom:14px; z-index:3; color:#fff; font-size:.85rem; opacity:.9; }
+
+/* ---------- จอเล็ก ---------- */
+@media (max-width:1180px) {
+  .b3 { display:none; } .features { left:300px; min-width:290px; } .bubble { width:82px; height:82px; font-size:2.1rem; }
+  .b2 { left:420px; }
+}
+/* จอเตี้ย เช่น 1366×768: ย่อทุกส่วนให้อยู่ในหน้าเดียว */
+@media (min-width:993px) and (max-height:860px) {
+  .wrap { padding:22px 40px 70px; min-height:100vh; }
+  .logo { width:92px; } .tagline { margin-left:114px; margin-top:8px; }
+  .scene { height:370px; } .robot { height:350px; } .scene::after { width:420px; height:110px; bottom:-48px; }
+  .bubble { width:78px; height:78px; font-size:2rem; } .b1 { left:270px; top:0; } .b2 { left:390px; top:16px; width:70px; height:70px; font-size:1.8rem; } .b3 { left:470px; top:110px; width:68px; height:68px; font-size:1.8rem; }
+  .arcs { left:210px; top:0; width:340px; height:220px; }
+  .features { left:280px; bottom:20px; padding:14px 22px; min-width:280px; } .features li { font-size:1rem; padding:4px 0; }
+  .card { padding:22px 34px 20px; border-radius:26px; }
+  .badge-icon { width:104px; height:104px; margin-bottom:8px; } .badge-icon > .bi-people-fill { font-size:3rem; margin:-6px 12px 0 0; }
+  .badge-icon .cal { width:40px; height:40px; font-size:1.5rem; right:14px; bottom:18px; } .badge-icon .clk { font-size:1rem; }
+  .card h1 { font-size:1.75rem; } .card .sub { font-size:1.3rem; } .divider { margin:6px 0 14px; height:22px; }
+  .field { height:52px; margin-bottom:12px; } .btn-login { height:54px; }
+  .or { margin:14px 0 10px; } .hosxp-note { padding:9px 12px; font-size:.95rem; } .pdpa { margin-top:10px; }
+  .foot { display:none; }
+}
+@media (max-width:992px) {
+  .wrap { grid-template-columns:minmax(0, 1fr); padding:22px 16px 110px; gap:18px; }
+  .brand { justify-content:center; gap:12px; } .logo { width:64px; }
+  .brand .t1 { font-size:1.05rem; } .brand .t2 { font-size:1.65rem; } .swoosh { height:12px; }
+  .tagline { margin:8px 0 0; text-align:center; font-size:.95rem; }
+  .scene { display:none; }
+  .card { max-width:460px; width:100%; margin:0 auto; padding:24px 20px; border-radius:24px; }
+  .badge-icon { width:110px; height:110px; } .badge-icon > .bi-people-fill { font-size:3.2rem; margin:-6px 12px 0 0; }
+  .badge-icon .cal { width:42px; height:42px; font-size:1.55rem; right:14px; bottom:18px; } .badge-icon .clk { font-size:1rem; }
+  .card h1 { font-size:1.7rem; } .card .sub { font-size:1.25rem; }
+  .pulse-deco { display:none; } .foot { position:static; text-align:center; color:var(--g-900); padding:0 0 18px; position:relative; z-index:3; }
+}
+@media (prefers-reduced-motion:reduce) { .robot { animation:none; } }

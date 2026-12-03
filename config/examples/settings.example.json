@@ -1,0 +1,36 @@
+{
+  "server": {
+    "port": 3000,
+    "host": "0.0.0.0",
+    "sessionSecret": "(สุ่มยาวอย่างน้อย 32 ตัว — หน้าติดตั้งสร้างให้อัตโนมัติ)",
+    "sessionHours": 8,
+    "cookieSecure": false,
+    "trustProxy": false
+  },
+  "hosxp": {
+    "host": "192.168.x.x",
+    "port": 3306,
+    "database": "hos",
+    "user": "followup_ro",
+    "password": ""
+  },
+  "followup": {
+    "host": "192.168.x.x",
+    "port": 3306,
+    "database": "ksk_followup",
+    "user": "followup_app",
+    "password": "",
+    "tablePrefix": "",
+    "autoCreate": true
+  },
+  "auth": {
+    "modes": [
+      "hosxp",
+      "local"
+    ],
+    "allowUsers": [],
+    "allowGroups": [],
+    "groupColumn": "groupname",
+    "recheckMinutes": 15
+  }
+}

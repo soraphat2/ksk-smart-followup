@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>ติดตั้งระบบ — <%= SITE.appName %></title>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="static/setup.css" rel="stylesheet">
+</head>
+<body>
+<header class="su-head">
+  <div class="container-xl d-flex align-items-center gap-3">
+    <svg class="su-logo" viewBox="0 0 120 110" aria-hidden="true">
+      <path d="M60 104 C20 76 4 56 4 34 C4 16 18 4 34 4 C46 4 55 11 60 20 C65 11 74 4 86 4 C102 4 116 16 116 34 C116 56 100 76 60 104 Z" fill="#fff"/>
+      <path d="M14 52 H38 L46 36 L56 66 L66 28 L74 52 H106" fill="none" stroke="#1a9a4a" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div><div class="h5 m-0 fw-semibold">ติดตั้งระบบครั้งแรก</div><div class="small opacity-75"><%= SITE.appName %> · ระบบติดตามผู้ป่วยขาดนัด บน HOSxP</div></div>
+  </div>
+</header>
+
+<div class="container-xl py-4">
+  <div class="row g-4">
+    <!-- ขั้นตอน -->
+    <nav class="col-lg-3"><div class="su-side">
+      <ol class="su-steps" id="steps">
+        <li data-s="1"><b>1</b><span>รหัสติดตั้ง</span></li>
+        <li data-s="2"><b>2</b><span>เชื่อมต่อ HOSxP</span></li>
+        <li data-s="3"><b>3</b><span>ฐานบันทึกการติดตาม</span></li>
+        <li data-s="4"><b>4</b><span>โรงพยาบาล &amp; คลินิก</span></li>
+        <li data-s="5"><b>5</b><span>รหัส LAB &amp; ยา</span></li>
+        <li data-s="6"><b>6</b><span>การเข้าสู่ระบบ</span></li>
+        <li data-s="7"><b>7</b><span>ตรวจทาน &amp; บันทึก</span></li>
+      </ol>
+      <div class="su-help small">
+        <i class="bi bi-shield-lock"></i> ค่าที่กรอกจะถูกบันทึกไว้ในเครื่องนี้ที่ <code>config/settings.json</code> และ <code>config/site.json</code> เท่านั้น
+      </div>
+    </div></nav>
+
+    <main class="col-lg-9">
+      <!-- 1. รหัสติดตั้ง -->
+      <section class="su-card" data-step="1">
+        <h2><i class="bi bi-key-fill"></i> รหัสติดตั้ง</h2>
+        <p>เพื่อป้องกันไม่ให้คนอื่นในเครือข่ายตั้งค่าระบบแทน กรุณาใส่ <b>รหัสติดตั้ง</b> ที่แสดงในหน้าต่างที่รันเซิร์ฟเวอร์ (<code>npm start</code>)
+          หรือเปิดดูได้จากไฟล์ <code>config/SETUP_CODE.txt</code></p>
+        <div class="d-flex gap-2 flex-wrap align-items-center">
+          <input id="code" class="form-control form-control-lg su-code" placeholder="XXXX-XXXX" maxlength="9" autocomplete="off" autofocus>
+          <button class="btn btn-success btn-lg" id="codeBtn"><i class="bi bi-unlock"></i> ยืนยัน</button>
+        </div>
+        <div class="su-msg" id="codeMsg"></div>
+      </section>
+
+      <!-- 2. HOSxP -->
+      <section class="su-card" data-step="2" hidden>
+        <h2><i class="bi bi-database-fill"></i> เชื่อมต่อฐานข้อมูล HOSxP</h2>
+        <p class="text-muted">ระบบอ่านข้อมูลนัด/การมารับบริการ/ผู้ป่วยจาก HOSxP แบบ <b>อ่านอย่างเดียว</b> — แนะนำให้สร้างผู้ใช้ MySQL เฉพาะสำหรับระบบนี้ (ดูคำสั่ง SQL ด้านล่าง) ไม่ควรใช้ root / sa</p>
+        <div class="row g-3">
+          <div class="col-md-5"><label class="form-label">Host / IP ของ server HOSxP</label><input class="form-control" id="hx_host" placeholder="เช่น 192.168.1.10"></div>
+          <div class="col-md-2"><label class="form-label">พอร์ต</label><input class="form-control" id="hx_port" value="3306" inputmode="numeric"></div>
+          <div class="col-md-5"><label class="form-label">ชื่อฐานข้อมูล</label><input class="form-control" id="hx_db" value="hos"></div>
+          <div class="col-md-6"><label class="form-label">ผู้ใช้</label><input class="form-control" id="hx_user" autocomplete="off"></div>
+          <div class="col-md-6"><label class="form-label">รหัสผ่าน</label><input class="form-control" id="hx_pass" type="password" autocomplete="new-password"></div>
+        </div>
+        <div class="mt-3 d-flex gap-2 flex-wrap">
+          <button class="btn btn-success" id="hxTest"><i class="bi bi-plug"></i> ทดสอบการเชื่อมต่อ</button>
+          <button class="btn btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#hxSql"><i class="bi bi-code-slash"></i> คำสั่ง SQL สร้างผู้ใช้อ่านอย่างเดียว</button>
+        </div>
+        <div class="collapse" id="hxSql"><pre class="su-sql" id="hxSqlText"></pre></div>
+        <div id="hxResult" class="mt-3"></div>
+        <div class="su-nav"><button class="btn btn-light" data-prev><i class="bi bi-arrow-left"></i> ย้อนกลับ</button><button class="btn btn-success" data-next disabled>ถัดไป <i class="bi bi-arrow-right"></i></button></div>
+      </section>
+
+      <!-- 3. ฐานบันทึกการติดตาม -->
+      <section class="su-card" data-step="3" hidden>
+        <h2><i class="bi bi-clipboard2-check-fill"></i> ที่เก็บข้อมูลบันทึกการติดตาม</h2>
+        <p class="text-muted">ระบบต้องมีที่เขียนข้อมูล 4 ตาราง: บันทึกการติดตาม, พิกัดหมุด, บัญชีสำรอง และ log การเข้าถึงข้อมูล (PDPA)</p>
+        <div class="su-choice">
+          <label class="su-opt"><input type="radio" name="fumode" value="separate" checked>
+            <div><b>ฐานข้อมูลแยก</b> <span class="badge text-bg-success">แนะนำ</span><div class="small text-muted">สร้างฐานใหม่ (เช่น <code>ksk_followup</code>) บน server HOSxP หรือเครื่องอื่น — ฐาน HOSxP ยังอ่านอย่างเดียว</div></div></label>
+          <label class="su-opt"><input type="radio" name="fumode" value="hos">
+            <div><b>ตารางในฐาน HOSxP</b><div class="small text-muted">สร้างตารางชื่อขึ้นต้น <code>ksk_fu_</code> ในฐาน hos — ผู้ใช้ต้องมีสิทธิ์เขียนเฉพาะ 4 ตารางนี้</div></div></label>
+        </div>
+        <div class="row g-3 mt-1">
+          <div class="col-md-5"><label class="form-label">Host / IP</label><input class="form-control" id="fu_host"></div>
+          <div class="col-md-2"><label class="form-label">พอร์ต</label><input class="form-control" id="fu_port" value="3306" inputmode="numeric"></div>
+          <div class="col-md-5"><label class="form-label">ชื่อฐานข้อมูล</label><input class="form-control" id="fu_db" value="ksk_followup"></div>
+          <div class="col-md-4"><label class="form-label">ผู้ใช้</label><input class="form-control" id="fu_user" autocomplete="off"></div>
+          <div class="col-md-4"><label class="form-label">รหัสผ่าน</label><input class="form-control" id="fu_pass" type="password" autocomplete="new-password"></div>
+          <div class="col-md-4"><label class="form-label">คำนำหน้าชื่อตาราง</label><input class="form-control" id="fu_prefix" placeholder="(ว่าง)"></div>
+          <div class="col-12"><label class="form-check"><input class="form-check-input" type="checkbox" id="fu_auto" checked>
+            <span class="form-check-label">ให้ระบบสร้างตาราง/ปรับโครงสร้างเอง (ผู้ใช้ต้องมีสิทธิ์ CREATE, ALTER) — ถ้าไม่เลือก ผู้ดูแลฐานข้อมูลต้องสร้างตารางเองด้วยคำสั่ง SQL</span></label></div>
+        </div>
+        <div class="mt-3 d-flex gap-2 flex-wrap">
+          <button class="btn btn-outline-success" id="fuTest"><i class="bi bi-plug"></i> ทดสอบการเชื่อมต่อ</button>
+          <button class="btn btn-success" id="fuCreate"><i class="bi bi-table"></i> สร้างตาราง</button>
+          <button class="btn btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#fuSql"><i class="bi bi-code-slash"></i> คำสั่ง SQL สำหรับผู้ดูแลฐานข้อมูล</button>
+        </div>
+        <div class="collapse" id="fuSql"><pre class="su-sql" id="fuSqlText"></pre></div>
+        <div id="fuResult" class="mt-3"></div>
+        <div class="su-nav"><button class="btn btn-light" data-prev><i class="bi bi-arrow-left"></i> ย้อนกลับ</button><button class="btn btn-success" data-next disabled>ถัดไป <i class="bi bi-arrow-right"></i></button></div>
+      </section>
+
+      <!-- 4. โรงพยาบาล & คลินิก -->
+      <section class="su-card" data-step="4" hidden>
+        <h2><i class="bi bi-hospital-fill"></i> ข้อมูลโรงพยาบาลและคลินิก</h2>
+        <div class="row g-3">
+          <div class="col-md-6"><label class="form-label">ชื่อโรงพยาบาล</label><input class="form-control" id="st_name" placeholder="โรงพยาบาล..."></div>
+          <div class="col-md-6"><label class="form-label">ชื่อย่อ</label><input class="form-control" id="st_short" placeholder="รพ...."></div>
+          <div class="col-md-6"><label class="form-label">ชื่อระบบ</label><input class="form-control" id="st_app" value="<%= SITE.appName %>"></div>
+          <div class="col-md-6"><label class="form-label">ข้อความท้ายหน้า</label><input class="form-control" id="st_footer" value="<%= SITE.hospital.footer %>"></div>
+        </div>
+        <h3 class="mt-4">คลินิกหลักที่ต้องการติดตาม <span class="small text-muted fw-normal">(เลือกอย่างน้อย 1 · คลินิกอื่นเลือกเพิ่มได้ในหน้ารายงาน)</span></h3>
+        <div class="d-flex gap-2 align-items-center mb-2">
+          <div class="input-group" style="max-width:320px"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control" id="clQ" placeholder="ค้นหาคลินิกจาก HOSxP"></div>
+          <span class="small text-muted" id="clCount"></span>
+        </div>
+        <div class="su-cl-list" id="clList"></div>
+        <div class="table-responsive mt-3"><table class="table table-sm align-middle" id="clSelTbl">
+          <thead><tr><th>รหัส</th><th>ชื่อคลินิก</th><th style="width:140px">ชื่อย่อ (แสดงในกราฟ)</th><th style="width:80px">สี</th><th></th></tr></thead><tbody></tbody></table></div>
+        <details class="mt-2"><summary class="fw-semibold">พื้นที่รับผิดชอบ (ไม่บังคับ)</summary>
+          <div class="row g-3 mt-1">
+            <div class="col-md-6"><label class="form-label">ชื่อเขต เช่น อ.เมือง</label><input class="form-control" id="ar_label" placeholder="อ...."></div>
+            <div class="col-md-3"><label class="form-label">รหัสจังหวัด (2 หลัก)</label><input class="form-control" id="ar_chw" maxlength="2" inputmode="numeric"></div>
+            <div class="col-md-3"><label class="form-label">รหัสอำเภอ (2 หลัก)</label><input class="form-control" id="ar_amp" maxlength="2" inputmode="numeric"></div>
+            <div class="col-12 small text-muted">แผนที่สรุปรายหน่วยบริการ (รพ.สต.) ต้องกำหนดรายชื่อหน่วยและหมู่บ้านที่รับผิดชอบเพิ่มใน <code>config/site.json</code> → <code>area.units</code>, <code>area.map</code> (ดูตัวอย่างใน <code>config/examples/</code>) — ถ้ายังไม่กำหนด ปุ่มแผนที่จะถูกซ่อนไว้</div>
+          </div>
+        </details>
+        <div class="su-nav"><button class="btn btn-light" data-prev><i class="bi bi-arrow-left"></i> ย้อนกลับ</button><button class="btn btn-success" data-next disabled>ถัดไป <i class="bi bi-arrow-right"></i></button></div>
+      </section>
+
+      <!-- 5. LAB & ยา -->
+      <section class="su-card" data-step="5" hidden>
+        <h2><i class="bi bi-eyedropper"></i> รหัส LAB และยา <span class="small text-muted fw-normal">(ไม่บังคับ — ข้ามได้ แล้วแก้ภายหลังใน config/site.json)</span></h2>
+        <p class="text-muted">รหัส <code>lab_items_code</code> แต่ละโรงพยาบาลไม่เหมือนกัน — ใช้แสดงผล LAB ใน popup และคัดกรองความเสี่ยง · ใส่หลายรหัสคั่นด้วย ,</p>
+        <button class="btn btn-outline-success btn-sm mb-2" id="labSuggest"><i class="bi bi-magic"></i> แนะนำรหัสจากชื่อ LAB ใน HOSxP</button>
+        <div class="table-responsive"><table class="table table-sm align-middle" id="labTbl">
+          <thead><tr><th style="width:200px">รายการ</th><th>รหัส lab_items_code</th><th style="width:40%">ชื่อใน HOSxP</th></tr></thead><tbody></tbody></table></div>
+        <datalist id="labCodes"></datalist>
+
+        <h3 class="mt-4">ตรวจเงื่อนไขคลินิกความดัน (คนที่มาก่อนนัด)</h3>
+        <label class="form-check mb-2"><input class="form-check-input" type="checkbox" id="ht_on"> <span class="form-check-label">เปิดใช้: visit ที่มาก่อนนัดต้องมีรหัสวินิจฉัยที่กำหนด และได้รับยาตามรายการอย่างน้อย 1 ตัว</span></label>
+        <div id="htBox" class="row g-3" hidden>
+          <div class="col-md-5"><label class="form-label">คลินิก</label><select class="form-select" id="ht_clinic"></select></div>
+          <div class="col-md-3"><label class="form-label">รหัสวินิจฉัย (ICD-10)</label><input class="form-control" id="ht_icd" value="I10"></div>
+          <div class="col-12"><label class="form-label">ยาที่นับ (ค้นหาจาก drugitems แล้วกดเพิ่ม)</label>
+            <div class="input-group" style="max-width:420px"><span class="input-group-text"><i class="bi bi-search"></i></span><input class="form-control" id="drugQ" placeholder="เช่น amlodipine"></div>
+            <div class="su-drug-res" id="drugRes"></div>
+            <table class="table table-sm align-middle mt-2" id="drugTbl"><thead><tr><th>icode</th><th>ชื่อยา</th><th style="width:180px">กลุ่ม (แสดงผล)</th><th></th></tr></thead><tbody></tbody></table>
+          </div>
+        </div>
+        <div class="su-nav"><button class="btn btn-light" data-prev><i class="bi bi-arrow-left"></i> ย้อนกลับ</button><button class="btn btn-success" data-next>ถัดไป <i class="bi bi-arrow-right"></i></button></div>
+      </section>
+
+      <!-- 6. การเข้าสู่ระบบ -->
+      <section class="su-card" data-step="6" hidden>
+        <h2><i class="bi bi-person-lock"></i> การเข้าสู่ระบบ</h2>
+        <label class="form-check"><input class="form-check-input" type="checkbox" id="au_hosxp" checked>
+          <span class="form-check-label"><b>ใช้บัญชีเจ้าหน้าที่ใน HOSxP</b> (ตาราง opduser — ชื่อผู้ใช้/รหัสผ่านเดียวกับโปรแกรม HOSxP)</span></label>
+        <div class="row g-3 mt-1 ms-3" id="auHxBox">
+          <div class="col-md-6"><label class="form-label">จำกัดเฉพาะกลุ่ม (คอลัมน์ groupname) <span class="text-muted small">คั่นด้วย ,</span></label><input class="form-control" id="au_groups" placeholder="ว่าง = ทุกบัญชีที่ยังใช้งาน"></div>
+          <div class="col-md-6"><label class="form-label">หรือเฉพาะ loginname <span class="text-muted small">คั่นด้วย ,</span></label><input class="form-control" id="au_users" placeholder="ว่าง = ไม่จำกัดรายคน"></div>
+          <div class="col-12 small text-muted"><i class="bi bi-info-circle"></i> ตามหลัก PDPA ควรเปิดให้เฉพาะเจ้าหน้าที่ที่ทำงานติดตามผู้ป่วย</div>
+        </div>
+        <h3 class="mt-4">บัญชีผู้ดูแลระบบ (บัญชีสำรอง)</h3>
+        <p class="small text-muted">ใช้เข้าระบบได้แม้ HOSxP ติดต่อไม่ได้ · เพิ่มบัญชีภายหลังด้วย <code>npm run add-user</code></p>
+        <div class="row g-3">
+          <div class="col-md-4"><label class="form-label">ชื่อผู้ใช้</label><input class="form-control" id="ad_user" value="admin" autocomplete="off"></div>
+          <div class="col-md-8"><label class="form-label">ชื่อที่แสดง</label><input class="form-control" id="ad_name" value="ผู้ดูแลระบบ"></div>
+          <div class="col-md-6"><label class="form-label">รหัสผ่าน (อย่างน้อย 10 ตัว)</label><input class="form-control" id="ad_pass" type="password" autocomplete="new-password"></div>
+          <div class="col-md-6"><label class="form-label">ยืนยันรหัสผ่าน</label><input class="form-control" id="ad_pass2" type="password" autocomplete="new-password"></div>
+        </div>
+        <div class="su-msg" id="adMsg"></div>
+        <div class="su-nav"><button class="btn btn-light" data-prev><i class="bi bi-arrow-left"></i> ย้อนกลับ</button><button class="btn btn-success" data-next>ถัดไป <i class="bi bi-arrow-right"></i></button></div>
+      </section>
+
+      <!-- 7. สรุป -->
+      <section class="su-card" data-step="7" hidden>
+        <h2><i class="bi bi-check2-square"></i> ตรวจทานและบันทึก</h2>
+        <div id="summary"></div>
+        <div class="su-msg" id="saveMsg"></div>
+        <div class="su-nav"><button class="btn btn-light" data-prev><i class="bi bi-arrow-left"></i> ย้อนกลับ</button>
+          <button class="btn btn-success btn-lg" id="saveBtn"><i class="bi bi-rocket-takeoff"></i> บันทึกและเริ่มใช้งาน</button></div>
+      </section>
+
+      <section class="su-card text-center" data-step="done" hidden>
+        <div class="su-done"><i class="bi bi-check-circle-fill"></i></div>
+        <h2 class="justify-content-center">ติดตั้งเรียบร้อย</h2>
+        <p>บันทึกค่าตั้งแล้ว และเปิดใช้งานระบบเรียบร้อย</p>
+        <p class="small text-muted" id="doneNote"></p>
+        <a class="btn btn-success btn-lg" href="login"><i class="bi bi-box-arrow-in-right"></i> ไปหน้าเข้าสู่ระบบ</a>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script type="application/json" id="boot"><%- JSON.stringify({ labs: labDefaults, palette, ddl }).replace(/</g, '\\u003c') %></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="static/setup.js"></script>
+</body>
+</html>

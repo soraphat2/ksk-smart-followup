@@ -1,0 +1,242 @@
+/* API: รายละเอียดผู้ป่วย (popup), บันทึก/ลบการติดตาม, บันทึกพิกัดหมุด รพ.สต. */
+import { Router, Request, Response } from 'express';
+import { FU_METHODS, FU_RESULTS, HT_CLINIC, HT_DRUGS, HT_ICD, RISK_LABS, RPST_UNITS } from './config';
+import { ensureFu, fu, hos, hosTis, logAccess, q, Row, T } from './db';
+import { parseParams } from './params';
+import { ApptRow, apptSql, apptStatus } from './appt';
+import { errMsg, str, todayYmd, toInt, validDate } from './util';
+
+export const api = Router();
+
+class BadRequest extends Error {}
+const HN_RE = /^[0-9A-Za-z-]{1,20}$/;
+function needHn(v: unknown): string {
+  const hn = str(v).trim();
+  if (!HN_RE.test(hn)) throw new BadRequest('HN ไม่ถูกต้อง');
+  return hn;
+}
+const ip = (req: Request) => req.ip;
+function fail(res: Response, e: unknown, where: string) {
+  if (e instanceof BadRequest) return res.status(400).json({ error: e.message });
+  console.error(`[${where}]`, errMsg(e));
+  return res.status(500).json({ error: 'เกิดข้อผิดพลาดที่เซิร์ฟเวอร์ (ดูรายละเอียดใน log)' });
+}
+
+async function fuList(hn: string, fy: number) {
+  return q(fu, `SELECT id, followup_date, method, result, new_appt_date, staff, note, created_by, created_at
+      FROM ${T.followup} WHERE hn = ? AND fy = ? ORDER BY followup_date DESC, id DESC`, [hn, fy]);
+}
+
+/* ---------- รายละเอียดผู้ป่วยรายคน ---------- */
+api.get('/detail', async (req, res) => {
+  try {
+    const hn = needHn(req.query.hn);
+    const P = parseParams(req.query as Record<string, unknown>);
+    const { grace, start, end, fy } = P;
+    const user = req.session.user!;
+    await logAccess(user.username, 'view_patient', hn, `fy=${fy}`, ip(req));
+
+    const fuSt = await ensureFu();
+    const out: Record<string, unknown> = { hn, vital: null, labs: {}, contact: null, ht: null };
+    out.followups = fuSt.ready ? await fuList(hn, fy) : [];
+    out.fu_ready = fuSt.ready;
+
+    // ตรวจเงื่อนไขคลินิกความดัน (ตั้งใน site.json → htCheck): คนที่มาก่อนนัด ต้องมีรหัสวินิจฉัยที่กำหนด (หลัก/ร่วม) + ได้รับยาที่กำหนดอย่างน้อย 1 ตัว
+    if (str(req.query.ht) === '1' && HT_CLINIC && Object.keys(HT_DRUGS).length) {
+      const today = todayYmd();
+      const ar = await q(hos, apptSql(hos, [HT_CLINIC], grace, true) + ' ORDER BY t.nextdate', [start, end, hn]);
+      const early: Array<{ nextdate: string; nv: string; days: number }> = [];
+      for (const r of ar) {
+        const row: ApptRow = { clinic: String(r.clinic), hn: String(r.hn), nextdate: String(r.nextdate), appdate: String(r.appdate),
+          v_on: r.v_on ?? null, v_early: r.v_early ?? null, v_late: r.v_late ?? null };
+        const [st, days, nv] = apptStatus(row, grace, today);
+        if (st === 'early' && nv) early.push({ nextdate: row.nextdate, nv, days });
+      }
+      const appts: unknown[] = [];
+      let nPass = 0;
+      if (early.length) {
+        const dates = [...new Set(early.map(e => e.nv))];
+        const vrows = await q(hos, `SELECT o.vn, o.vstdate,
+              (SELECT COUNT(*) FROM clinic_visit cv WHERE cv.vn = o.vn AND cv.clinic = ?) AS ht
+            FROM ovst o WHERE o.hn = ? AND o.vstdate IN (?) ORDER BY o.vstdate, o.vn`, [HT_CLINIC, hn, dates]);
+        const vns = vrows.map(v => String(v.vn));
+        const dx = new Map<string, Array<{ icd: string; type: number }>>();
+        const dr = new Map<string, Map<string, string>>();
+        if (vns.length) {
+          for (const r of await q(hos, 'SELECT vn, icd10, diagtype FROM ovstdiag WHERE vn IN (?)', [vns])) {
+            const k = String(r.vn);
+            const a = dx.get(k) ?? []; a.push({ icd: String(r.icd10 ?? '').trim().toUpperCase(), type: Number(r.diagtype) }); dx.set(k, a);
+          }
+          for (const r of await q(hosTis, `SELECT op.vn, op.icode, di.name FROM opitemrece op
+                LEFT JOIN drugitems di ON di.icode = op.icode
+                WHERE op.vn IN (?) AND op.icode IN (?)`, [vns, Object.keys(HT_DRUGS)])) {
+            const k = String(r.vn);
+            const m = dr.get(k) ?? new Map(); m.set(String(r.icode), String(r.name ?? '')); dr.set(k, m);
+          }
+        }
+        for (const e of early) {
+          const vl: unknown[] = [];
+          let apass = false;
+          for (const v of vrows) {
+            if (String(v.vstdate) !== e.nv) continue;
+            const k = String(v.vn);
+            let isMain = false, isAny = false;
+            const others = new Set<string>();
+            for (const d of dx.get(k) ?? []) {
+              if (d.icd === HT_ICD) { isAny = true; if (d.type === 1) isMain = true; }
+              else if (d.icd !== '') others.add(d.icd);
+            }
+            const i10 = isMain ? 'หลัก' : isAny ? 'ร่วม' : null;
+            const drugs = [...(dr.get(k) ?? new Map<string, string>())].map(([code, nm]) => ({ grp: HT_DRUGS[code] ?? code, name: nm }));
+            const isHt = Number(v.ht) > 0;
+            const why: string[] = [];
+            if (!isHt) why.push('ไม่ใช่ visit คลินิกความดัน');
+            if (i10 === null) why.push(`ไม่มีวินิจฉัย ${HT_ICD}`);
+            if (!drugs.length) why.push('ไม่ได้รับยาที่กำหนด');
+            const pass = !why.length;
+            if (pass) apass = true;
+            vl.push({ vn: k, ht: isHt, i10, others: [...others].slice(0, 4), drugs, pass, why });
+          }
+          if (apass) nPass++;
+          appts.push({ nextdate: e.nextdate, nv: e.nv, days: e.days, pass: apass, visits: vl });
+        }
+      }
+      out.ht = { appts, n_early: appts.length, n_pass: nPass };
+    }
+
+    // 1) สัญญาณชีพล่าสุด
+    const vit = await q(hos, `SELECT o.vn, o.vstdate, o.vsttime,
+               s.bps, s.bpd, s.pulse, s.rr, s.temperature, s.spo2, s.bw, s.height, s.bmi, s.waist
+        FROM ovst o JOIN opdscreen s ON s.vn = o.vn
+        WHERE o.hn = ? AND (s.bps IS NOT NULL OR s.bw IS NOT NULL OR s.pulse IS NOT NULL)
+        ORDER BY o.vstdate DESC, o.vsttime DESC LIMIT 1`, [hn]);
+    out.vital = vit[0] ?? null;
+
+    // 2) LAB ล่าสุดรายกลุ่ม (รหัส lab_items_code ของแต่ละกลุ่มตั้งใน site.json → labs)
+    const labGroups = Object.entries(RISK_LABS);
+    let lr: Row[] = [];
+    if (labGroups.length) {
+      const allCodes = labGroups.flatMap(([, v]) => v[2]);
+      const caseSql = labGroups.map(() => 'WHEN lo.lab_items_code IN (?) THEN ?').join(' ');
+      const caseParams = labGroups.flatMap(([k, v]) => [v[2], k]);
+      lr = await q(hos, `SELECT t.grp,
+          SUBSTRING_INDEX(GROUP_CONCAT(t.res ORDER BY t.dt DESC, t.lon DESC SEPARATOR '~#~'),'~#~',1) AS res,
+          SUBSTRING_INDEX(GROUP_CONCAT(t.dt  ORDER BY t.dt DESC, t.lon DESC SEPARATOR '~#~'),'~#~',1) AS dt
+        FROM (
+          SELECT lh.order_date AS dt, lh.lab_order_number AS lon, lo.lab_order_result AS res,
+            CASE ${caseSql} END AS grp
+          FROM lab_head lh
+          JOIN lab_order lo ON lo.lab_order_number = lh.lab_order_number
+          WHERE lh.hn = ? AND lo.lab_items_code IN (?)
+            AND lo.lab_order_result IS NOT NULL AND lo.lab_order_result <> ''
+        ) t
+        WHERE t.grp IS NOT NULL
+        GROUP BY t.grp`, [...caseParams, hn, allCodes]);
+    }
+    const labs: Record<string, { res: unknown; dt: unknown }> = {};
+    for (const r of lr) labs[String(r.grp)] = { res: r.res, dt: r.dt };
+    out.labs = labs;
+
+    // 3) ข้อมูลติดต่อ (patient เป็น tis620)
+    const cr = await q(hosTis, `SELECT p.pname, p.fname, p.lname, p.sex,
+           TIMESTAMPDIFF(YEAR, p.birthday, CURDATE()) AS age_y,
+           p.mobile_phone_number, p.hometel, p.worktel,
+           p.informname, p.informrelation, p.informtel, p.email,
+           p.addrpart, p.addr_soi, p.road, p.moopart, p.tmbpart, p.amppart, p.chwpart,
+           (SELECT COUNT(*) FROM patient_line_token lt WHERE lt.hn = p.hn) AS n_line_token,
+           (SELECT COUNT(*) FROM patient_relation_address pr WHERE pr.hn = p.hn) AS n_relative
+        FROM patient p WHERE p.hn = ? LIMIT 1`, [hn]);
+    const c: Row | undefined = cr[0];
+    if (c) {
+      const s = (k: string) => String(c[k] ?? '').trim();
+      let ta = '';
+      const aid = `${c.chwpart ?? ''}${c.amppart ?? ''}${c.tmbpart ?? ''}`;
+      if (aid.trim() !== '') {
+        try { ta = String((await q(hosTis, 'SELECT full_name FROM thaiaddress WHERE addressid = ? LIMIT 1', [aid]))[0]?.full_name ?? ''); }
+        catch { /* ไม่มีตาราง — ใช้รหัสแทน */ }
+      }
+      const area = ta !== '' ? ta : `${c.tmbpart ?? ''} ${c.amppart ?? ''} ${c.chwpart ?? ''}`.trim();
+      const address = [s('addrpart'), s('addr_soi'), s('road'), s('moopart') !== '' ? 'ม.' + s('moopart') : '', area]
+        .filter(x => x !== '').join(' ');
+      // รวมช่องทางติดต่อแบบไม่ซ้ำ + ตรวจรูปแบบเบอร์
+      const chan: Array<{ label: string; value: string; valid: boolean }> = [];
+      const seen = new Map<string, number>();
+      const src: Array<[string, string]> = [['มือถือ', 'mobile_phone_number'], ['บ้าน', 'hometel'], ['ที่ทำงาน', 'worktel'],
+        ['ญาติ' + (s('informname') !== '' ? ` (${s('informname')})` : ''), 'informtel']];
+      for (const [label, f] of src) {
+        const v = s(f);
+        if (v === '') continue;
+        const valid = /^[0-9-]{9,}$/.test(v);
+        const key = valid ? v.replace(/\D/g, '') : 'x' + f;
+        const at = seen.get(key);
+        if (at !== undefined) { chan[at].label += ' / ' + label; continue; }
+        seen.set(key, chan.length);
+        chan.push({ label, value: v, valid });
+      }
+      out.contact = {
+        name: `${s('pname')}${s('fname')} ${s('lname')}`.trim(),
+        sex: c.sex, age_y: c.age_y, email: c.email, address,
+        informname: c.informname, informrelation: c.informrelation,
+        n_line_token: Number(c.n_line_token), n_relative: Number(c.n_relative), channels: chan,
+      };
+    }
+    res.json(out);
+  } catch (e) { fail(res, e, 'detail'); }
+});
+
+/* ---------- บันทึก / ลบการติดตาม ---------- */
+function postFy(v: unknown): number {
+  const fy = toInt(v);
+  if (fy < 2560 || fy > 2700) throw new BadRequest('ข้อมูลไม่ครบ');
+  return fy;
+}
+api.post('/followup/add', async (req, res) => {
+  try {
+    const st = await ensureFu();
+    if (!st.ready) throw new BadRequest('ยังเชื่อมฐานข้อมูลบันทึกการติดตามไม่ได้');
+    const b = req.body as Record<string, unknown>;
+    const hn = needHn(b.hn), fy = postFy(b.fy);
+    const d = str(b.followup_date), m = str(b.method), rs = str(b.result), nd = str(b.new_appt_date);
+    if (!validDate(d)) throw new BadRequest('วันที่ติดตามไม่ถูกต้อง');
+    if (!FU_METHODS.includes(m)) throw new BadRequest('ช่องทางไม่ถูกต้อง');
+    if (!FU_RESULTS.includes(rs)) throw new BadRequest('ผลการติดตามไม่ถูกต้อง');
+    if (nd !== '' && !validDate(nd)) throw new BadRequest('วันนัดใหม่ไม่ถูกต้อง');
+    const user = req.session.user!;
+    await fu.query(`INSERT INTO ${T.followup} (fy, hn, followup_date, method, result, new_appt_date, staff, note, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [fy, hn, d, m, rs, nd || null, str(b.staff).trim().slice(0, 100) || null, str(b.note).trim().slice(0, 500) || null, user.username]);
+    await logAccess(user.username, 'followup_add', hn, `${d} ${m} ${rs}`, ip(req));
+    res.json({ ok: true, followups: await fuList(hn, fy) });
+  } catch (e) { fail(res, e, 'followup_add'); }
+});
+
+api.post('/followup/del', async (req, res) => {
+  try {
+    const st = await ensureFu();
+    if (!st.ready) throw new BadRequest('ยังเชื่อมฐานข้อมูลบันทึกการติดตามไม่ได้');
+    const b = req.body as Record<string, unknown>;
+    const hn = needHn(b.hn), fy = postFy(b.fy), id = toInt(b.id);
+    const user = req.session.user!;
+    const old = await q(fu, `SELECT followup_date, method, result FROM ${T.followup} WHERE id = ? AND hn = ? AND fy = ?`, [id, hn, fy]);
+    await fu.query(`DELETE FROM ${T.followup} WHERE id = ? AND hn = ? AND fy = ?`, [id, hn, fy]);
+    if (old[0]) await logAccess(user.username, 'followup_del', hn, `id=${id} ${old[0].followup_date} ${old[0].method} ${old[0].result}`, ip(req));
+    res.json({ ok: true, followups: await fuList(hn, fy) });
+  } catch (e) { fail(res, e, 'followup_del'); }
+});
+
+/* ---------- พิกัดหมุด รพ.สต. ---------- */
+api.post('/rpstgeo', async (req, res) => {
+  try {
+    const st = await ensureFu();
+    if (!st.ready) throw new BadRequest('ยังเชื่อมฐานข้อมูลบันทึกพิกัดไม่ได้');
+    const b = req.body as Record<string, unknown>;
+    const code = str(b.code), lat = Number(str(b.lat)), lng = Number(str(b.lng));
+    if (!RPST_UNITS.some(u => u[0] === code)) throw new BadRequest('รหัสหน่วยบริการไม่ถูกต้อง');
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 5 || lat > 21 || lng < 97 || lng > 106)
+      throw new BadRequest('พิกัดอยู่นอกประเทศไทย');
+    await fu.query(`INSERT INTO ${T.geo} (code, lat, lng) VALUES (?, ?, ?)
+                    ON DUPLICATE KEY UPDATE lat = VALUES(lat), lng = VALUES(lng)`, [code, lat, lng]);
+    await logAccess(req.session.user!.username, 'rpst_geo', null, `${code} ${lat},${lng}`, ip(req));
+    res.json({ ok: true });
+  } catch (e) { fail(res, e, 'rpstgeo'); }
+});

@@ -1,0 +1,140 @@
+import './tz';
+import path from 'node:path';
+import express, { Express, NextFunction, Request, Response } from 'express';
+import session from 'express-session';
+import createMemoryStore from 'memorystore';
+import helmet from 'helmet';
+import { CLINICS, cfg, defaultSite, isConfigured, loadConfig, ROOT, SITE } from './config';
+import { ensureFu, initDb, logAccess } from './db';
+import { auth, checkCsrf, csrfToken, requireLogin } from './auth';
+import { api } from './api';
+import { buildReport } from './report';
+import { createSetupCode, SETUP_CODE_FILE, setupRouter } from './setup';
+import { errMsg } from './util';
+
+const CDN = 'https://cdn.jsdelivr.net';
+
+/** ค่าพื้นฐานของทุกแอปย่อย */
+function baseApp(trustProxy: boolean, secure: boolean): Express {
+  const app = express();
+  app.set('query parser', 'extended');
+  app.set('view engine', 'ejs');
+  app.set('views', path.join(ROOT, 'views'));
+  app.disable('x-powered-by');
+  if (trustProxy) app.set('trust proxy', 1);
+  app.use(helmet({
+    contentSecurityPolicy: {
+      useDefaults: true,
+      directives: {
+        'default-src': ["'self'"],
+        'script-src': ["'self'", CDN],
+        'style-src': ["'self'", "'unsafe-inline'", CDN, 'https://fonts.googleapis.com'],
+        'font-src': ["'self'", CDN, 'https://fonts.gstatic.com'],
+        'img-src': ["'self'", 'data:', 'https://tile.openstreetmap.org', 'https://*.tile.openstreetmap.org'],
+        'connect-src': ["'self'"],
+        'frame-ancestors': ["'none'"],
+        'upgrade-insecure-requests': secure ? [] : null,
+      },
+    },
+    strictTransportSecurity: secure,
+    // OpenStreetMap ต้องการ Referer (ไม่งั้นได้ภาพ "Access blocked") — ส่งเฉพาะชื่อเว็บ ไม่ส่ง path/query
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  }));
+  app.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });   // ข้อมูลผู้ป่วย: ห้าม cache
+  return app;
+}
+
+function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
+  console.error('[error]', req.method, req.originalUrl, errMsg(err));
+  if (res.headersSent) return;
+  res.status(500).send('เกิดข้อผิดพลาดในการประมวลผล (ดูรายละเอียดใน log ของเซิร์ฟเวอร์)');
+}
+
+/* ---------- แอปหลัก (หลังตั้งค่าแล้ว) ---------- */
+function buildMainApp(): Express {
+  const app = baseApp(cfg.trustProxy, cfg.cookieSecure);
+  const MemoryStore = createMemoryStore(session);
+  app.use(session({
+    name: 'ksk.sid',
+    secret: cfg.sessionSecret,
+    resave: false,
+    saveUninitialized: false,
+    rolling: true,
+    store: new MemoryStore({ checkPeriod: 60 * 60 * 1000 }),
+    cookie: { httpOnly: true, sameSite: 'lax', secure: cfg.cookieSecure, maxAge: cfg.sessionHours * 3600 * 1000 },
+  }));
+  app.use(express.urlencoded({ extended: false, limit: '20kb' }));
+  app.use((req, res, next) => { res.locals.SITE = SITE; next(); });
+  app.get('/setup', (_req, res) => res.redirect('login'));   // ตั้งค่าแล้ว: ปิดหน้าติดตั้ง
+
+  app.use(auth);
+  app.use(requireLogin);
+  app.use(checkCsrf);
+  app.use('/api', api);
+
+  app.get('/', async (req, res, next) => {
+    try {
+      if (!CLINICS.size) {
+        return res.status(500).render('notice', { title: 'ยังไม่ได้ตั้งค่าคลินิก',
+          message: 'ไม่พบรายการคลินิกหลักใน config/site.json — ให้ผู้ดูแลระบบตั้งค่า (ดู README หัวข้อ "ไฟล์ตั้งค่า")' });
+      }
+      const user = req.session.user!;
+      const r = await buildReport(req.query as Record<string, unknown>, user, csrfToken(req));
+      if (r.kind === 'csv') {
+        await logAccess(user.username, r.action, null, req.originalUrl.slice(0, 255), req.ip);
+        res.set('Content-Type', 'text/csv; charset=UTF-8');
+        res.set('Content-Disposition', `attachment; filename="${r.filename}"`);
+        res.send(r.body);
+        return;
+      }
+      res.render('index', r.vm);
+    } catch (e) { next(e); }
+  });
+  app.use(errorHandler);
+  return app;
+}
+
+/* ---------- แอปติดตั้งครั้งแรก ---------- */
+function buildSetupApp(onDone: () => Promise<void>): Express {
+  const app = baseApp(process.env.TRUST_PROXY === '1', false);
+  app.use(express.json({ limit: '300kb' }));
+  app.use((req, res, next) => { res.locals.SITE = defaultSite(); next(); });
+  app.use(setupRouter(onDone));
+  app.use('/api', (_req, res) => { res.status(503).json({ error: 'ระบบยังไม่ได้ติดตั้ง' }); });
+  app.use((_req, res) => res.redirect(_req.path === '/' ? 'setup' : 'setup'));
+  app.use(errorHandler);
+  return app;
+}
+
+/* ---------- เริ่มทำงาน ---------- */
+const outer = express();
+outer.disable('x-powered-by');
+outer.use('/static', express.static(path.join(ROOT, 'public'), { maxAge: '1h', index: false }));
+let current: Express;
+outer.use((req, res, next) => current(req, res, next));
+
+async function goLive() {
+  loadConfig();
+  await initDb();
+  current = buildMainApp();
+  const st = await ensureFu();
+  if (!st.ready) console.warn('⚠ ยังเชื่อมฐานบันทึกการติดตามไม่ได้ — จะลองใหม่เมื่อมีคำขอถัดไป');
+}
+
+async function main() {
+  let port = Number(process.env.PORT) || 3000;
+  let host = process.env.HOST || '0.0.0.0';
+  if (isConfigured()) {
+    try { await goLive(); } catch (e) { console.error(errMsg(e)); process.exit(1); }
+    port = cfg.port; host = cfg.host;
+  } else {
+    const code = createSetupCode();
+    current = buildSetupApp(async () => { await goLive(); console.log('✓ ติดตั้งเสร็จแล้ว — เปิดใช้งานระบบ'); });
+    const line = '='.repeat(60);
+    console.log(`\n${line}\n  ระบบยังไม่ได้ตั้งค่า — เปิดเบราว์เซอร์ไปที่หน้าติดตั้ง\n  http://localhost:${port}/setup\n\n  รหัสติดตั้ง:  ${code}\n  (บันทึกไว้ที่ ${path.relative(ROOT, SETUP_CODE_FILE)} ด้วย)\n${line}\n`);
+  }
+  outer.listen(port, host, () => {
+    console.log(`${(SITE.appName || defaultSite().appName)}: http://${host === '0.0.0.0' ? 'localhost' : host}:${port}/`);
+  });
+}
+void main();

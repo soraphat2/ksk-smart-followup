@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>เข้าสู่ระบบ — <%= SITE.appName %></title>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="static/login.css" rel="stylesheet">
+</head>
+<body>
+<% const hx = (typeof modes !== 'undefined') && modes.includes('hosxp'); %>
+
+<!-- ฉากหลัง: เมฆ + คลื่นสีเขียว -->
+<div class="sky" aria-hidden="true"><span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span></div>
+<svg class="waves" viewBox="0 0 1440 320" preserveAspectRatio="none" aria-hidden="true">
+  <path d="M0,210 C260,150 520,300 820,240 C1080,190 1260,120 1440,150 L1440,320 L0,320 Z" fill="#c9ecd5" opacity=".7"/>
+  <path d="M0,250 C300,200 560,320 860,270 C1120,230 1300,190 1440,210 L1440,320 L0,320 Z" fill="#7fd39b" opacity=".55"/>
+  <path d="M0,285 C320,250 640,330 940,295 C1180,268 1330,250 1440,262 L1440,320 L0,320 Z" fill="#1f9d55"/>
+</svg>
+<svg class="pulse-deco" viewBox="0 0 300 60" aria-hidden="true">
+  <path d="M0 35 H70 L82 10 L96 55 L108 22 L118 35 H150 C150 20 172 14 178 30 C184 14 206 20 206 35 C206 48 178 58 178 58 C178 58 150 48 150 35 M206 35 H230 L240 18 L252 50 L262 35 H300" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+
+<main class="wrap">
+  <!-- ===== ฝั่งซ้าย: แบรนด์ + มาสคอต ===== -->
+  <section class="brand-side">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 120 110" aria-hidden="true">
+        <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2fb86a"/><stop offset="1" stop-color="#0f7a3d"/></linearGradient></defs>
+        <path d="M60 104 C20 76 4 56 4 34 C4 16 18 4 34 4 C46 4 55 11 60 20 C65 11 74 4 86 4 C102 4 116 16 116 34 C116 56 100 76 60 104 Z" fill="url(#lg)"/>
+        <path d="M14 52 H38 L46 36 L56 66 L66 28 L74 52 H106" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M70 100 C88 98 104 88 112 72" fill="none" stroke="#0f7a3d" stroke-width="4" stroke-linecap="round"/>
+        <path d="M108 70 l8 -2 -2 8" fill="none" stroke="#0f7a3d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <div class="t1">ระบบติดตามผู้ป่วยขาดนัด</div>
+        <% const an = SITE.appName.split(' '); %><div class="t2"><b><%= an[0] %></b> <span><%= an.slice(1).join(' ') %></span></div>
+        <svg class="swoosh" viewBox="0 0 600 30" preserveAspectRatio="none" aria-hidden="true"><path d="M2 24 C180 6 420 4 598 22" fill="none" stroke="#1f9d55" stroke-width="5" stroke-linecap="round"/></svg>
+      </div>
+    </div>
+    <p class="tagline">“ไม่พลาดการดูแล ดูแลต่อเนื่อง ห่วงใยเสมอ”</p>
+
+    <div class="scene">
+      <img class="robot" src="static/robot.png" alt="มาสคอต <%= SITE.appName %>" width="420" height="550">
+      <svg class="arcs" viewBox="0 0 400 260" aria-hidden="true">
+        <path d="M10 210 C80 60 250 20 390 80" fill="none" stroke="#fff" stroke-width="2.5" opacity=".9"/>
+        <path d="M30 240 C110 110 260 70 390 120" fill="none" stroke="#fff" stroke-width="1.5" opacity=".6"/>
+      </svg>
+      <span class="bubble b1"><i class="bi bi-calendar2-week"></i><i class="bi bi-clock-fill mini"></i></span>
+      <span class="bubble b2"><i class="bi bi-bell-fill"></i><i class="dot">!</i></span>
+      <span class="bubble b3"><i class="bi bi-people-fill"></i></span>
+      <ul class="features">
+        <li><i class="bi bi-check-circle-fill"></i> ติดตามผู้ป่วยที่ขาดนัด</li>
+        <li><i class="bi bi-check-circle-fill"></i> แจ้งเตือนอัตโนมัติ</li>
+        <li><i class="bi bi-check-circle-fill"></i> วางแผนการดูแลต่อเนื่อง</li>
+        <li><i class="bi bi-check-circle-fill"></i> เพื่อสุขภาพที่ดียิ่งขึ้น</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ===== ฝั่งขวา: กล่องเข้าสู่ระบบ ===== -->
+  <section class="card" aria-labelledby="loginTitle">
+    <div class="badge-icon" aria-hidden="true">
+      <i class="bi bi-people-fill"></i>
+      <span class="cal"><i class="bi bi-calendar3"></i><i class="bi bi-clock-fill clk"></i></span>
+    </div>
+    <h1 id="loginTitle">เข้าสู่ระบบ</h1>
+    <div class="sub"><%= SITE.appName %></div>
+    <svg class="divider" viewBox="0 0 440 30" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 16 H190 L200 6 L212 26 L224 2 L234 22 L242 16 H440" fill="none" stroke="#1f9d55" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>
+
+    <form method="post" action="login" autocomplete="on" id="loginForm" novalidate>
+      <input type="hidden" name="_csrf" value="<%= csrf %>">
+      <% if (error) { %><div class="alert" role="alert"><i class="bi bi-exclamation-circle-fill"></i> <%= error %></div><% } %>
+
+      <label class="field">
+        <i class="bi bi-person"></i>
+        <input name="username" required maxlength="50" autocomplete="username" autofocus
+               placeholder="ชื่อผู้ใช้งาน (Username)" aria-label="ชื่อผู้ใช้งาน">
+      </label>
+      <label class="field">
+        <i class="bi bi-lock"></i>
+        <input name="password" id="pw" type="password" required autocomplete="current-password"
+               placeholder="รหัสผ่าน (Password)" aria-label="รหัสผ่าน">
+        <button type="button" class="eye" id="pwToggle" aria-label="แสดงรหัสผ่าน" title="แสดง/ซ่อนรหัสผ่าน"><i class="bi bi-eye-slash"></i></button>
+      </label>
+
+      <button class="btn-login" id="loginBtn"><i class="bi bi-box-arrow-in-right"></i> เข้าสู่ระบบ</button>
+    </form>
+
+    <% if (hx) { %>
+    <div class="or"><span>บัญชีที่ใช้</span></div>
+    <div class="hosxp-note"><i class="bi bi-shield-check"></i> ใช้ชื่อผู้ใช้และรหัสผ่านเดียวกับโปรแกรม HOSxP</div>
+    <% } %>
+    <div class="pdpa"><i class="bi bi-lock-fill"></i> ข้อมูลสุขภาพส่วนบุคคล (PDPA) — ทุกการเปิดดูข้อมูลผู้ป่วยจะถูกบันทึก</div>
+  </section>
+</main>
+
+<footer class="foot"><%= SITE.hospital.name %></footer>
+<script src="static/login.js"></script>
+</body>
+</html>

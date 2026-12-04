@@ -152,7 +152,7 @@
     <div class="col-6 col-lg-3"><div class="kcard k-peach">
       <div class="lab"><i class="bi bi-person-x-fill"></i> ขาดนัด</div>
       <div class="num"><%= nf(nMiss) %><span class="unit">นัด</span> <span style="font-size:.95rem;color:#dc2626">(<%= nf(missRate, 2) %>%)</span></div>
-      <div class="note"><%= P.modeText %></div>
+      <div class="note"><%= P.modeText %> · % จากนัดที่ครบกำหนดแล้ว <%= nf(nDue) %> นัด</div>
       <i class="bi bi-exclamation-triangle ghost"></i></div></div>
     <div class="col-6 col-lg-3"><div class="kcard k-green">
       <div class="lab"><i class="bi bi-people-fill"></i> ผู้ป่วยขาดนัดไม่ซ้ำ HN</div>
@@ -459,7 +459,8 @@
     <div class="modal-header"><h5 class="modal-title">SQL หลักและนิยาม</h5>
       <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
     <div class="modal-body">
-      <p class="small">นับเฉพาะ visit ที่บันทึกคลินิกเดียวกับนัด (clinic_visit) · นัดซ้ำ (HN+คลินิก+วันนัดเดียวกัน) นับครั้งเดียว · จัดสถานะตามลำดับด้านล่าง</p>
+      <p class="small">นับเฉพาะ visit ที่บันทึกคลินิกเดียวกับนัด (clinic_visit) · นัดซ้ำ (HN+คลินิก+วันนัดเดียวกัน) นับครั้งเดียว ·
+        <%= cancelFiltered ? 'ไม่นับนัดที่ยกเลิก (oapp_status_id = 4)' : 'HOSxP นี้ไม่มีสถานะนัด (oapp_status_id) จึงนับนัดที่ยกเลิกด้วย' %> · จัดสถานะตามลำดับด้านล่าง</p>
       <ul class="small">
         <li>ตรงนัด: มาคลินิกในช่วง วันนัด ±<%= grace %> วัน</li>
         <li>มาก่อนนัด: มาคลินิกหลังวันทำนัด แต่ก่อนวันนัดเกิน <%= grace %> วัน (และไม่มาในช่วงตรงนัด)</li>
@@ -467,6 +468,7 @@
         <li>ไม่มาตามนัด: เลยวันนัด + <%= grace %> วันแล้ว ยังไม่มาคลินิกเลย</li>
         <li>ยังไม่ถึงกำหนด: ยังไม่เลยวันนัด + <%= grace %> วัน (ไม่นับเป็นขาดนัด)</li>
         <li>นิยามที่เลือก: <b><%= P.modeText %></b></li>
+        <li>% ขาดนัด = ขาดนัด ÷ นัดที่ครบกำหนดแล้ว (นัดทั้งหมด − ยังไม่ถึงกำหนด)</li>
       </ul>
       <pre class="sql"><%= SQL_BASE %></pre>
     </div>

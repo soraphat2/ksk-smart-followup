@@ -5,7 +5,7 @@ import { ensureFu, fu, logAccess, q, Row, T, upsertSql } from './db';
 import { NeedBmsSession, srcFor } from './hossrc';
 import { BmsError, BmsExpired } from './bms';
 import { parseParams } from './params';
-import { APPT_SQL, apptStatus, matchVisits, toAppt, VISIT_SQL, visitMap } from './appt';
+import { apptStatus, fetchAppts, matchVisits, VISIT_SQL, visitMap } from './appt';
 import { ageYears, errMsg, str, todayYmd, toInt, validDate } from './util';
 
 export const api = Router();
@@ -54,7 +54,7 @@ api.get('/detail', async (req, res) => {
     // ตรวจเงื่อนไขคลินิกความดัน (ตั้งใน site.json → htCheck): คนที่มาก่อนนัด ต้องมีรหัสวินิจฉัยที่กำหนด (หลัก/ร่วม) + ได้รับยาที่กำหนดอย่างน้อย 1 ตัว
     if (str(req.query.ht) === '1' && HT_CLINIC && Object.keys(HT_DRUGS).length) {
       const today = todayYmd();
-      const ar = (await src.q(APPT_SQL(true) + ' ORDER BY a.nextdate', [[HT_CLINIC], start, end, hn])).map(toAppt);
+      const ar = (await fetchAppts(src, [[HT_CLINIC], start, end, hn], true)).sort((x, y) => (x.nextdate < y.nextdate ? -1 : x.nextdate > y.nextdate ? 1 : 0));
       const minApp = ar.reduce((m, r) => (r.appdate < m ? r.appdate : m), start);
       if (ar.length) matchVisits(ar, visitMap(await src.q(VISIT_SQL(true), [minApp, today, [HT_CLINIC], hn])), grace);
       const early: Array<{ nextdate: string; nv: string; days: number }> = [];

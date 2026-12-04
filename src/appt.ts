@@ -1,5 +1,6 @@
 /* นิยามสถานะนัด + จับคู่ที่อยู่ -> รพ.สต. */
 import { sc } from './config';
+import type { HosSrc } from './hossrc';
 import { addDays, dayDiff } from './util';
 
 export interface ApptRow {
@@ -30,11 +31,33 @@ export function matchVisits(rows: ApptRow[], clVis: Map<string, string[]>, grace
   }
 }
 
-/** SQL นัด (กลุ่มตาม hn/คลินิก/วันนัด) — พารามิเตอร์: [clinics[], start, end, hn?] */
-export const APPT_SQL = (oneHn = false) => `SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
+/**
+ * SQL นัด (กลุ่มตาม hn/คลินิก/วันนัด) — พารามิเตอร์: [clinics[], start, end, hn?]
+ * noCancel = ตัดนัดที่ยกเลิก (oapp_status_id = 4) — HOSxP บางรุ่นไม่มีคอลัมน์นี้ ใช้ fetchAppts() ซึ่งข้ามเงื่อนไขให้เอง
+ */
+export const APPT_SQL = (oneHn = false, noCancel = true) => `SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
 FROM oapp a
-WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ?${oneHn ? ' AND a.hn = ?' : ''}
+WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ?${oneHn ? ' AND a.hn = ?' : ''}${noCancel ? '\n  AND (a.oapp_status_id IS NULL OR a.oapp_status_id <> 4)' : ''}
 GROUP BY a.hn, a.clinic, a.nextdate`;
+
+/** โรงพยาบาลที่ตาราง oapp ไม่มีคอลัมน์ oapp_status_id (จำไว้ ไม่ต้องลองซ้ำ) */
+const noStatusCol = new Set<string>();
+export const hasCancelFilter = () => !noStatusCol.has(sc().hospcode);
+
+/** ดึงนัดพร้อมตัดนัดยกเลิก — ถ้าไม่มีคอลัมน์ oapp_status_id ให้ดึงแบบไม่ตัด */
+export async function fetchAppts(src: HosSrc, params: unknown[], oneHn = false): Promise<ApptRow[]> {
+  const hc = sc().hospcode;
+  const run = (noCancel: boolean) => src.qAll(APPT_SQL(oneHn, noCancel), params, 'a.hn, a.clinic, a.nextdate');
+  if (!noStatusCol.has(hc)) {
+    try { return (await run(true)).map(toAppt); }
+    catch (e) {
+      if (!/oapp_status_id/i.test(e instanceof Error ? e.message : String(e))) throw e;
+      noStatusCol.add(hc);
+      console.warn(`[oapp] ${hc || 'โรงพยาบาลนี้'}: ไม่มีคอลัมน์ oapp_status_id — นับนัดโดยไม่ตัดนัดยกเลิก`);
+    }
+  }
+  return (await run(false)).map(toAppt);
+}
 /** SQL การมาคลินิก — พารามิเตอร์: [from, to, clinics[], hn?] */
 export const VISIT_SQL = (oneHn = false) => `SELECT DISTINCT o.hn, cv.clinic, o.vstdate
 FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn

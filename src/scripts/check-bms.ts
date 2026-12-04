@@ -10,7 +10,7 @@ import readline from 'node:readline';
 import { setupBmsConf } from '../config';
 import { bmsSql, normDate, openSession } from '../bms';
 import { bmsSrc } from '../hossrc';
-import { APPT_SQL, VISIT_SQL } from '../appt';
+import { fetchAppts, VISIT_SQL } from '../appt';
 import { addDays, errMsg, todayYmd } from '../util';
 
 const TABLES = ['oapp', 'ovst', 'clinic_visit', 'clinic', 'patient', 'opdscreen', 'lab_head', 'lab_order', 'lab_items',
@@ -43,7 +43,7 @@ async function main() {
   if (clinics.length) {
     const today = todayYmd(), from = addDays(today, -90);
     let t0 = Date.now();
-    const a = await src.q(APPT_SQL(), [clinics, from, today]);
+    const a = await fetchAppts(src, [clinics, from, today]);
     console.log(`\n  นัด 90 วันล่าสุด (คลินิก ${clinics.join(', ')}): ${a.length} แถว · ${Date.now() - t0} ms`);
     // ตรวจว่า API ตัดผลลัพธ์หรือไม่: ดึงแบบเดิม (ไม่แบ่งหน้า) เทียบกับ COUNT(*) และแบบแบ่งหน้า
     const vp = [addDays(from, -365), today, clinics];

@@ -11,7 +11,7 @@ import {
 import { ensureFu, fu, q, Row, T } from './db';
 import { HosSrc, showList } from './hossrc';
 import { parseParams } from './params';
-import { Addr, APPT_SQL, ApptRow, ApptStatus, apptStatus, isMiss, matchVisits, mooNum, rpstOf, toAppt, VISIT_SQL, visitMap } from './appt';
+import { Addr, APPT_SQL, ApptRow, ApptStatus, apptStatus, fetchAppts, hasCancelFilter, isMiss, matchVisits, mooNum, rpstOf, VISIT_SQL, visitMap } from './appt';
 import {
   addMonths, addYears, arr, buildQs, chunk, cmpTuple, csvLine, errMsg, nf, pad2, rkFmt, safeJson, str, thDate, todayYmd,
 } from './util';
@@ -110,10 +110,10 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   /* ---------- SQL หลัก: นัดทั้งหมด + visit ของคลินิก (สแกนครั้งเดียว แล้วจับคู่ในโค้ด) ---------- */
   const visFrom = addYears(start, -1);
   const inShow = showList(clinics);
-  const SQL_BASE = `-- (1) นัด\n${APPT_SQL().replace('IN (?)', `IN (${inShow})`).replace('BETWEEN ? AND ?', 'BETWEEN :start AND :end')};\n\n`
-    + `-- (2) การมารับบริการของคลินิก\n${VISIT_SQL().replace('BETWEEN ? AND ?', 'BETWEEN :visFrom AND :today').replace('IN (?)', `IN (${inShow})`)};`;
 
-  let rows: ApptRow[] = (await src.qAll(APPT_SQL(), [clinics, start, end], 'a.hn, a.clinic, a.nextdate')).map(toAppt);
+  let rows: ApptRow[] = await fetchAppts(src, [clinics, start, end]);
+  const SQL_BASE = `-- (1) นัด\n${APPT_SQL(false, hasCancelFilter()).replace('IN (?)', `IN (${inShow})`).replace('BETWEEN ? AND ?', 'BETWEEN :start AND :end')};\n\n`
+    + `-- (2) การมารับบริการของคลินิก\n${VISIT_SQL().replace('BETWEEN ? AND ?', 'BETWEEN :visFrom AND :today').replace('IN (?)', `IN (${inShow})`)};`;
   TM.push(['นัด', Date.now()]);
   const clVis = rows.length ? visitMap(await src.qAll(VISIT_SQL(), [visFrom, today, clinics], 'o.vstdate, o.hn, cv.clinic')) : new Map<string, string[]>();
   TM.push(['visit คลินิก', Date.now()]);
@@ -431,7 +431,9 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   const nMiss = (wantEarly ? tot.early : 0) + (wantLate ? tot.late : 0) + (wantNo ? tot.noshow : 0);
   const nMissHn = hnMissClinics.size;
   const nBoth = [...hnMissClinics.values()].filter(s => s.size >= 2).length;
-  const missRate = tot.n_app ? nMiss / tot.n_app * 100 : 0;
+  // % ขาดนัด คิดจากนัดที่ครบกำหนดแล้ว (นัดที่ยังไม่ถึงวันนัด + เกณฑ์วัน ยังตัดสินไม่ได้ จึงไม่อยู่ในตัวหาร)
+  const nDue = tot.n_app - tot.pending;
+  const missRate = nDue ? nMiss / nDue * 100 : 0;
   let fuDone = 0, fuPart = 0, fuNone = 0, fuSum = 0;
   for (const hn of hnMissClinics.keys()) {
     const n = fuCnt.get(hn) ?? 0;
@@ -492,7 +494,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
     csvHref: '?' + buildQs({ ...baseQs, export: 'csv', ...riskQs }),
     fuCsvHref: '?' + buildQs({ ...baseQs, export: 'fucsv' }),
     clearRiskHref: '?' + buildQs(clearRiskQs),
-    tot, hnAllCount: hnAll.size, nMiss, missRate, nMissHn, nBoth,
+    tot, hnAllCount: hnAll.size, nMiss, missRate, nDue, nMissHn, nBoth, cancelFiltered: hasCancelFilter(),
     fuReady: fuSt.ready, FU_TARGET, fuPct, fuSum, fuDone, fuPart, fuNone, pctOf,
     legend: [['ตรงนัด', tot.ontime, '#1fa971'], ['มาก่อน', tot.early, '#3b82f6'], ['มาหลัง', tot.late, '#f59a3c'],
       ['ไม่มาตามนัด', tot.noshow, '#e5484d'], ['ยังไม่ถึงกำหนด', tot.pending, '#c3c9d3']] as Array<[string, number, string]>,

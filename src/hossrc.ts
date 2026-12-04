@@ -17,20 +17,39 @@ export interface HosSrc {
   dialect: Dialect;
   /** tis = ตารางที่เก็บภาษาไทยแบบ TIS-620 (patient, clinic, drugitems, lab_items ...) — มีผลเฉพาะโหมด mysql */
   q(sql: string, params?: unknown[], tis?: boolean): Promise<Row[]>;
+  /**
+   * query ที่อาจได้หลายพันแถว: sql ต้องไม่มี ORDER BY / LIMIT — order ต้องเรียงแถวได้แน่นอน (ไม่ซ้ำ)
+   * โหมด bms ดึงเป็นหน้า ๆ (LIMIT/OFFSET) เพราะ /api/sql อาจตัดผลที่ใหญ่เกินไป และมี timeout 60 วินาทีต่อคำขอ
+   */
+  qAll(sql: string, params: unknown[], order: string, tis?: boolean): Promise<Row[]>;
 }
 
+/** จำนวนแถวต่อหน้าของโหมด bms (BMS_PAGE_SIZE) */
+export const pageSize = () => Math.min(Math.max(Number(process.env.BMS_PAGE_SIZE) || 2000, 100), 20000);
+
 export function mysqlSrc(): HosSrc {
-  return { kind: 'mysql', dialect: 'mysql', q: (sql, params = [], tis = false) => mq(tis ? hosTis : hos, sql, params) };
+  const q = (sql: string, params: unknown[] = [], tis = false) => mq(tis ? hosTis : hos, sql, params);
+  return { kind: 'mysql', dialect: 'mysql', q, qAll: (sql, params, order, tis) => q(`${sql}\nORDER BY ${order}`, params, tis) };
 }
 
 export function bmsSrc(s: BmsSession): HosSrc {
+  const q = async (sql: string, params: unknown[] = []) => {
+    if (Date.now() > s.exp) throw new BmsExpired('session ของ HOSxP หมดอายุ — กรุณาเปิดระบบใหม่จาก HOSxP');
+    const n = toNamed(sql, params);
+    return bmsSql(s, n.sql, n.params);
+  };
   return {
     kind: 'bms',
     dialect: s.dialect,
-    q: async (sql, params = []) => {
-      if (Date.now() > s.exp) throw new BmsExpired('session ของ HOSxP หมดอายุ — กรุณาเปิดระบบใหม่จาก HOSxP');
-      const n = toNamed(sql, params);
-      return bmsSql(s, n.sql, n.params);
+    q,
+    qAll: async (sql, params, order) => {
+      const size = pageSize(), out: Row[] = [];
+      for (let page = 0; page < 500; page++) {
+        const rows = await q(`${sql}\nORDER BY ${order}\nLIMIT ${size} OFFSET ${page * size}`, params);
+        out.push(...rows);
+        if (rows.length < size) return out;
+      }
+      throw new Error(`ข้อมูลมากเกินไป (เกิน ${500 * size} แถว) — กรุณาเลือกช่วงวันที่ให้สั้นลง`);
     },
   };
 }

@@ -113,9 +113,9 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   const SQL_BASE = `-- (1) นัด\n${APPT_SQL().replace('IN (?)', `IN (${inShow})`).replace('BETWEEN ? AND ?', 'BETWEEN :start AND :end')};\n\n`
     + `-- (2) การมารับบริการของคลินิก\n${VISIT_SQL().replace('BETWEEN ? AND ?', 'BETWEEN :visFrom AND :today').replace('IN (?)', `IN (${inShow})`)};`;
 
-  let rows: ApptRow[] = (await src.q(APPT_SQL(), [clinics, start, end])).map(toAppt);
+  let rows: ApptRow[] = (await src.qAll(APPT_SQL(), [clinics, start, end], 'a.hn, a.clinic, a.nextdate')).map(toAppt);
   TM.push(['นัด', Date.now()]);
-  const clVis = rows.length ? visitMap(await src.q(VISIT_SQL(), [visFrom, today, clinics])) : new Map<string, string[]>();
+  const clVis = rows.length ? visitMap(await src.qAll(VISIT_SQL(), [visFrom, today, clinics], 'o.vstdate, o.hn, cv.clinic')) : new Map<string, string[]>();
   TM.push(['visit คลินิก', Date.now()]);
   matchVisits(rows, clVis, grace);
   TM.push(['จับคู่', Date.now()]);
@@ -172,12 +172,12 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
       const riskFrom = addMonths(today, -RISK_MONTHS);
       for (const part of chunk(allHn, 400)) {
         if (codes.length) {
-          const lr = await src.q(`SELECT lh.hn, lh.order_date AS dt, lo.lab_items_code AS cd, lo.lab_order_result AS res
+          const lr = await src.qAll(`SELECT lh.hn, lh.order_date AS dt, lo.lab_items_code AS cd, lo.lab_order_result AS res
               FROM lab_head lh JOIN lab_order lo ON lo.lab_order_number = lh.lab_order_number
               WHERE lh.hn IN (?) AND lo.lab_items_code IN (?)
                 AND lo.lab_order_result IS NOT NULL AND lo.lab_order_result <> ''
                 AND lh.order_date >= ?
-              ORDER BY lh.order_date, lh.lab_order_number`, [part, codes, riskFrom]);
+              `, [part, codes, riskFrom], 'lh.order_date, lh.lab_order_number, lo.lab_items_code');
           for (const r of lr) {
             const m = /-?\d+(?:\.\d+)?/.exec(String(r.res ?? ''));
             if (m) put(String(r.hn), 'L:' + r.cd, [parseFloat(m[0]), String(r.dt).slice(0, 10)]);
@@ -186,10 +186,10 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
         if (vf.length) {
           // vf มาจาก RISK_VITALS เท่านั้น จึงต่อเป็นชื่อคอลัมน์ได้อย่างปลอดภัย
           const selCols = vf.map(f => 's.' + f).join(', ');
-          const vr = await src.q(`SELECT o.hn, o.vstdate AS dt, ${selCols}
+          const vr = await src.qAll(`SELECT o.hn, o.vstdate AS dt, ${selCols}
               FROM ovst o JOIN opdscreen s ON s.vn = o.vn
               WHERE o.hn IN (?) AND o.vstdate >= ?
-              ORDER BY o.vstdate, o.vsttime`, [part, riskFrom]);
+              `, [part, riskFrom], 'o.vstdate, o.vsttime, o.vn');
           for (const r of vr) for (const f of vf) {
             const v = r[f];
             if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) continue;

@@ -45,9 +45,16 @@ async function main() {
     let t0 = Date.now();
     const a = await src.q(APPT_SQL(), [clinics, from, today]);
     console.log(`\n  นัด 90 วันล่าสุด (คลินิก ${clinics.join(', ')}): ${a.length} แถว · ${Date.now() - t0} ms`);
+    // ตรวจว่า API ตัดผลลัพธ์หรือไม่: ดึงแบบเดิม (ไม่แบ่งหน้า) เทียบกับ COUNT(*) และแบบแบ่งหน้า
+    const vp = [addDays(from, -365), today, clinics];
     t0 = Date.now();
-    const v = await src.q(VISIT_SQL(), [addDays(from, -365), today, clinics]);
-    console.log(`  การมาคลินิก 15 เดือน: ${v.length} แถว · ${Date.now() - t0} ms`);
+    const one = await src.q(VISIT_SQL(), vp);
+    const t1 = Date.now() - t0;
+    const cnt = Number(Object.values((await src.q(`SELECT COUNT(*) AS n FROM (${VISIT_SQL()}) t`, vp))[0] ?? {})[0] ?? 0);
+    t0 = Date.now();
+    const all = await src.qAll(VISIT_SQL(), vp, 'o.vstdate, o.hn, cv.clinic');
+    console.log(`  การมาคลินิก 15 เดือน: COUNT = ${cnt} แถว · ดึงครั้งเดียวได้ ${one.length} แถว (${t1} ms) · แบ่งหน้าได้ ${all.length} แถว (${Date.now() - t0} ms)`);
+    if (one.length < cnt) console.log(`  ⚠ API ตัดผลลัพธ์ที่ ${one.length} แถว — ระบบใช้การแบ่งหน้าแล้ว${all.length < cnt ? ' แต่ยังได้ไม่ครบ: ตั้ง BMS_PAGE_SIZE ให้น้อยกว่า ' + one.length : ''}`);
   }
   console.log('\nเสร็จสิ้น');
 }

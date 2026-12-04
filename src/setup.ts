@@ -78,7 +78,8 @@ async function withSrc<T>(o: any, fn: (src: HosSrc, info: { version: string; see
   const pu = makePool(c, 'utf8', 1), pt = makePool(c, 'tis620', 1);
   try {
     const [[info]] = await pu.query('SELECT VERSION() AS v, @@character_set_server AS cs, USER() AS u') as any;
-    const src: HosSrc = { kind: 'mysql', dialect: 'mysql', q: (sql, params = [], tis = false) => mq(tis ? pt : pu, sql, params) };
+    const q = (sql: string, params: unknown[] = [], tis = false) => mq(tis ? pt : pu, sql, params);
+    const src: HosSrc = { kind: 'mysql', dialect: 'mysql', q, qAll: (sql, params, order, tis) => q(`${sql}\nORDER BY ${order}`, params, tis) };
     return await fn(src, { version: String(info.v), seenAs: String(info.u), charset: String(info.cs), dialect: 'mysql' });
   } finally {
     await Promise.all([pu.end().catch(() => undefined), pt.end().catch(() => undefined)]);

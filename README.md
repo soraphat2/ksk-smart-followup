@@ -154,6 +154,8 @@ npm run add-user -- somchai --disable
 เลือก "ผ่าน BMS Session API" ในขั้นที่ 2 ของหน้าติดตั้ง (หรือตั้ง `HOS_SOURCE=bms`) แล้วให้ผู้ใช้เปิดระบบจากเมนูใน HOSxP
 ระบบไม่ต้องใช้ผู้ใช้ MySQL ของ HOSxP — รายละเอียด ข้อจำกัด และการทดสอบด้วย session จริง (`npm run check-bms`) อยู่ที่ [docs/BMS-API.md](docs/BMS-API.md)
 
+ฐานบันทึกการติดตามใช้ได้ทั้ง MySQL/MariaDB และ PostgreSQL (`FU_DB_TYPE=pg`)
+
 ใช้ลิงก์เดียวกับหลายโรงพยาบาลได้ (`BMS_HOSPITAL_CODE=*`) — แต่ละโรงพยาบาลอ่าน HOSxP ของตน ค่าตั้งและบันทึกแยกกันด้วยรหัสสถานพยาบาล
 
 รันบน container / BMS Developer Portal ด้วย `Dockerfile` ใน repo — ตั้งค่าทั้งหมดผ่าน environment variables ดู [docs/DEPLOY-CONTAINER.md](docs/DEPLOY-CONTAINER.md)

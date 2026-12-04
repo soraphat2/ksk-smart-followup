@@ -7,7 +7,7 @@ import '../tz';
 import readline from 'node:readline';
 import bcrypt from 'bcryptjs';
 import { loadConfig } from '../config';
-import { ensureFu, fu, initDb, T } from '../db';
+import { ensureFu, fu, initDb, T, upsertSql } from '../db';
 
 function askHidden(prompt: string): Promise<string> {
   return new Promise(resolve => {
@@ -41,9 +41,8 @@ async function main() {
   const p2 = await askHidden('ยืนยันรหัสผ่าน: ');
   if (p1 !== p2) throw new Error('รหัสผ่านไม่ตรงกัน');
   const hash = await bcrypt.hash(p1, 12);
-  await fu.query(`INSERT INTO ${T.users} (username, password_hash, display_name, active) VALUES (?, ?, ?, 1)
-                  ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), display_name = VALUES(display_name), active = 1`,
-    [username, hash, display]);
+  await fu.query(upsertSql(fu.kind, T.users, ['username', 'password_hash', 'display_name', 'active'], ['username'], ['password_hash', 'display_name', 'active']),
+    [username, hash, display, 1]);
   console.log(`บันทึกผู้ใช้ ${username} (${display}) เรียบร้อย`);
 }
 

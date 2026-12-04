@@ -1,7 +1,7 @@
 /* API: รายละเอียดผู้ป่วย (popup), บันทึก/ลบการติดตาม, บันทึกพิกัดหมุด รพ.สต. */
 import { Router, Request, Response } from 'express';
 import { curHosp, sc } from './config';
-import { ensureFu, fu, logAccess, q, Row, T } from './db';
+import { ensureFu, fu, logAccess, q, Row, T, upsertSql } from './db';
 import { NeedBmsSession, srcFor } from './hossrc';
 import { BmsError, BmsExpired } from './bms';
 import { parseParams } from './params';
@@ -245,8 +245,8 @@ api.post('/rpstgeo', async (req, res) => {
     if (!sc().RPST_UNITS.some(u => u[0] === code)) throw new BadRequest('รหัสหน่วยบริการไม่ถูกต้อง');
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 5 || lat > 21 || lng < 97 || lng > 106)
       throw new BadRequest('พิกัดอยู่นอกประเทศไทย');
-    await fu.query(`INSERT INTO ${T.geo} (hospcode, code, lat, lng) VALUES (?, ?, ?, ?)
-                    ON DUPLICATE KEY UPDATE lat = VALUES(lat), lng = VALUES(lng)`, [curHosp(), code, lat, lng]);
+    await fu.query(upsertSql(fu.kind, T.geo, ['hospcode', 'code', 'lat', 'lng'], ['hospcode', 'code'], ['lat', 'lng'], 'updated_at'),
+      [curHosp(), code, lat, lng]);
     await logAccess(req.session.user!.username, 'rpst_geo', null, `${code} ${lat},${lng}`, ip(req));
     res.json({ ok: true });
   } catch (e) { fail(req, res, e, 'rpstgeo'); }

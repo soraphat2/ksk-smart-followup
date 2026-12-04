@@ -7,7 +7,7 @@
  *   3) ตรวจจาก HOSxP ของโรงพยาบาลนั้นอัตโนมัติ แล้วบันทึกเป็น source = 'auto' ให้ผู้ใช้ตรวจภายหลัง
  */
 import { bmsCfg, buildCtx, CLINIC_PALETTE, DEFAULT_CTX, defaultSite, DEFAULT_LABS, Site, SiteCtx } from './config';
-import { ensureFu, fu, q, T } from './db';
+import { ensureFu, fu, q, T, upsertSql } from './db';
 import { HosSrc } from './hossrc';
 import { errMsg } from './util';
 
@@ -45,8 +45,7 @@ export async function saveSite(hospcode: string, site: Site, source: 'manual' | 
   const st = await ensureFu();
   if (!st.ready) throw new Error('ฐานบันทึกการติดตามยังไม่พร้อม: ' + st.error);
   site.hospital.code = hospcode;
-  await fu.query(`INSERT INTO ${T.site} (hospcode, site_json, source, updated_by) VALUES (?, ?, ?, ?)
-                  ON DUPLICATE KEY UPDATE site_json = VALUES(site_json), source = VALUES(source), updated_by = VALUES(updated_by)`,
+  await fu.query(upsertSql(fu.kind, T.site, ['hospcode', 'site_json', 'source', 'updated_by'], ['hospcode'], ['site_json', 'source', 'updated_by'], 'updated_at'),
     [hospcode, JSON.stringify(site), source, by]);
   invalidateSite(hospcode);
 }

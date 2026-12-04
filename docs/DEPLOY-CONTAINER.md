@@ -22,8 +22,9 @@ SESSION_SECRET=<สุ่มยาว 64 ตัวขึ้นไป>
 COOKIE_SECURE=1                     # เปิดผ่าน https
 TRUST_PROXY=true                    # อยู่หลัง ingress (เข้าถึง pod ได้ทาง ingress เท่านั้น)
 
+FU_DB_TYPE=mysql                    # mysql (MySQL/MariaDB) หรือ pg (PostgreSQL)
 FU_DB_HOST=...
-FU_DB_PORT=3306
+FU_DB_PORT=3306                     # PostgreSQL ใช้ 5432 (ถ้าไม่ระบุ ระบบใช้ 5432 ให้เอง)
 FU_DB_NAME=ksk_followup
 FU_DB_USER=...
 FU_DB_PASS=...
@@ -53,6 +54,12 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 ดู log ของ pod จะมีบรรทัด `⚠ COOKIE_SECURE=1 แต่ระบบเห็นคำขอเป็น http ...` แล้วแก้อย่างใดอย่างหนึ่ง:
 - ตั้ง `TRUST_PROXY=true` (proxy หลายชั้น)
 - หรือ `COOKIE_SECURE=0` (cookie ยังเดินทางผ่าน https ตามปกติ แต่ไม่มีธง Secure)
+
+## ใช้ PostgreSQL เป็นฐานบันทึกการติดตาม
+
+ตั้ง `FU_DB_TYPE=pg` แล้วใส่ `FU_DB_HOST/PORT/NAME/USER/PASS` ของฐาน PostgreSQL (เช่น ฐานที่สร้างจากหน้า Databases ของพอร์ทัล)
+ระบบสร้างตาราง 5 ตาราง + index ให้เองตอนเริ่มทำงาน — ผู้ใช้ฐานต้องมีสิทธิ์ CREATE ใน schema
+ถ้าฐานบังคับ TLS ให้ตั้ง `FU_DB_SSL=1` (หน้าติดตั้ง `/setup` ยังรองรับเฉพาะ MySQL — ใช้ environment variables แทน)
 
 ## ถ้า log ขึ้น "caching_sha2_password ... needs the server's RSA public key"
 

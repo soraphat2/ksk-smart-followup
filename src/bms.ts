@@ -136,12 +136,30 @@ export function toNamed(sql: string, params: unknown[]): { sql: string; params: 
   return { sql: res, params: out };
 }
 
-/** ค่าวันที่ที่มาเป็น ISO datetime เที่ยงคืน → YYYY-MM-DD ให้เหมือนโหมด MySQL (dateStrings) */
-const ISO_MIDNIGHT = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|[+-]00:?00)?$/;
+/**
+ * ทำวันที่ให้เป็นรูปแบบเดียวกับโหมด MySQL (dateStrings): 'YYYY-MM-DD' หรือ 'YYYY-MM-DD HH:MM:SS' ตามเวลาไทย
+ * BMS API อาจส่งคอลัมน์ DATE มาเป็น ISO ที่มีเขตเวลา เช่น '2026-11-14T17:00:00.000Z' (= 15 พ.ย. เวลาไทย)
+ * ถ้าตัดแค่ 10 ตัวอักษรแรกจะได้วันที่เลื่อนไป 1 วัน → ต้องแปลงเป็นเวลาไทยก่อน
+ */
+const ISO_TS = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/;
+const TH_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+export function normDate(v: string): string {
+  const m = ISO_TS.exec(v);
+  if (!m) return v;
+  if (!m[5]) return m[2] === '00' && m[3] === '00' && m[4] === '00' ? m[1] : `${m[1]} ${m[2]}:${m[3]}:${m[4]}`;
+  // เที่ยงคืน UTC พอดี = รูปแบบที่หลายระบบใช้แทนคอลัมน์ DATE → คงวันที่เดิม
+  if (m[2] === '00' && m[3] === '00' && m[4] === '00' && /^(Z|[+-]00:?00)$/.test(m[5])) return m[1];
+  const d = new Date(v.replace(' ', 'T'));
+  if (Number.isNaN(d.getTime())) return v;
+  const p = Object.fromEntries(TH_FMT.formatToParts(d).map(x => [x.type, x.value]));
+  const day = `${p.year}-${p.month}-${p.day}`;
+  return p.hour === '00' && p.minute === '00' && p.second === '00' ? day : `${day} ${p.hour}:${p.minute}:${p.second}`;
+}
 function normRow(r: Record<string, unknown>) {
   for (const k of Object.keys(r)) {
     const v = r[k];
-    if (typeof v === 'string') { const m = ISO_MIDNIGHT.exec(v); if (m) r[k] = m[1]; }
+    if (typeof v === 'string' && v.length >= 19 && v.length <= 35) r[k] = normDate(v);
   }
   return r;
 }
@@ -150,7 +168,7 @@ function normRow(r: Record<string, unknown>) {
 export const BMS_BLACKLIST = ['opduser', 'opdconfig', 'sys_var', 'user_var', 'user_jwt'];
 
 export async function bmsSql(s: Pick<BmsSession, 'url' | 'token'>, sql: string, params: Record<string, BmsParam> = {},
-  conf: Pick<BmsConf, 'app' | 'timeoutMs'> = bmsCfg): Promise<Record<string, unknown>[]> {
+  conf: Pick<BmsConf, 'app' | 'timeoutMs'> = bmsCfg, raw = false): Promise<Record<string, unknown>[]> {
   const body: Record<string, unknown> = { sql, app: conf.app };
   if (Object.keys(params).length) body.params = params;
   const { status, body: r } = await getJson(s.url + '/api/sql', {
@@ -167,7 +185,7 @@ export async function bmsSql(s: Pick<BmsSession, 'url' | 'token'>, sql: string, 
     throw new BmsError(`BMS API: ${m || 'ไม่ทราบสาเหตุ'} (MessageCode ${mc})`, mc);
   }
   const data = Array.isArray(r.data) ? r.data : [];
-  return data.map((x: Record<string, unknown>) => normRow({ ...x }));
+  return data.map((x: Record<string, unknown>) => (raw ? { ...x } : normRow({ ...x })));
 }
 
 /** ตรวจชนิดฐานข้อมูลจริง (bms_database_type อาจรายงานไม่ตรง) */

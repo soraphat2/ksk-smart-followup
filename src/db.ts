@@ -3,10 +3,11 @@
  *  - hos     : HOSxP (utf8mb4) — ใช้กับข้อมูลตัวเลข/วันที่
  *  - hosTis  : HOSxP แบบ tis620 — ตาราง patient / clinic / drugitems / lab_items เก็บภาษาไทยเป็น TIS-620
  *              (เทียบเท่า SET NAMES tis620 + iconv ใน PHP เดิม)
- *  - fu      : ฐานข้อมูลบันทึกการติดตาม (ฐานแยก หรือตาราง ksk_fu_* ในฐาน hos)
- * ทุก query ใช้ placeholder (?) — ห้ามต่อสตริงค่าจากผู้ใช้เข้า SQL
+ *  - fu      : ฐานข้อมูลบันทึกการติดตาม — MySQL/MariaDB หรือ PostgreSQL (FU_DB_TYPE=pg)
+ * ทุก query ใช้ placeholder (?) — ห้ามต่อสตริงค่าจากผู้ใช้เข้า SQL (โหมด PostgreSQL แปลง ? เป็น $1, $2 ... ให้)
  */
 import mysql, { Pool, PoolOptions } from 'mysql2/promise';
+import pg from 'pg';
 import iconv from 'iconv-lite';
 import { cfg, curHosp, DbConf, DEFAULT_CTX, fuCfg } from './config';
 import { errMsg } from './util';
@@ -41,36 +42,145 @@ export function makePool(c: DbConf, kind: 'utf8' | 'tis620', limit = 5): Pool {
     : forceCharset(mysql.createPool({ ...base, charset: 'UTF8MB4_GENERAL_CI' }), 'utf8mb4');
 }
 
+/* ---------- ฐานบันทึกการติดตาม: MySQL หรือ PostgreSQL ผ่านรูปแบบเดียวกัน ---------- */
+export type FuKind = 'mysql' | 'pg';
+/** query คืน [rows, fields] เหมือน mysql2 — โค้ดส่วนอื่นใช้ได้ทั้งสองแบบ */
+export interface FuDb { kind: FuKind; query(sql: string, params?: unknown[]): Promise<[any, any]>; end(): Promise<void> }
+
+function mysqlFu(pool: Pool): FuDb {
+  return { kind: 'mysql', query: (sql, params = []) => pool.query(sql, params as any[]) as Promise<[any, any]>, end: () => pool.end() };
+}
+
+/** ? → $1, $2 ... (array = IN (?) → $1, $2, $3) โดยข้ามข้อความในเครื่องหมายคำพูด */
+export function toPg(sql: string, params: unknown[]): { text: string; values: unknown[] } {
+  const values: unknown[] = [];
+  let out = '', quote = '', i = 0;
+  for (const ch of sql) {
+    if (quote) { out += ch; if (ch === quote) quote = ''; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; out += ch; continue; }
+    if (ch !== '?') { out += ch; continue; }
+    if (i >= params.length) throw new Error('จำนวนพารามิเตอร์ไม่ครบ');
+    const v = params[i++];
+    if (Array.isArray(v)) { out += v.length ? v.map(x => { values.push(x); return '$' + values.length; }).join(', ') : 'NULL'; }
+    else { values.push(v === undefined ? null : v); out += '$' + values.length; }
+  }
+  return { text: out, values };
+}
+
+/* ให้ค่าที่ได้เหมือนโหมด MySQL (dateStrings): DATE → 'YYYY-MM-DD', TIMESTAMP → 'YYYY-MM-DD HH:MM:SS', BIGINT/NUMERIC → number */
+const PG_PARSE: Record<number, (v: string) => unknown> = {
+  1082: v => v, 1114: v => v.slice(0, 19), 1184: v => v.slice(0, 19), 20: v => Number(v), 1700: v => Number(v),
+};
+const pgTypes = { getTypeParser: (oid: number, format?: any) => PG_PARSE[oid] ?? (pg.types.getTypeParser as any)(oid, format) };
+
+function pgFu(c: DbConf): FuDb {
+  const pool = new pg.Pool({
+    host: c.host, port: c.port, user: c.user, password: c.password, database: c.database,
+    max: 5, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000, types: pgTypes as any,
+    options: '-c TimeZone=Asia/Bangkok',   // ให้ CURRENT_TIMESTAMP เป็นเวลาไทยเหมือนโหมด MySQL
+    ssl: c.ssl === 'on' || c.ssl === 'verify' ? { rejectUnauthorized: c.ssl === 'verify' } : undefined,
+  });
+  pool.on('error', e => console.error('[postgres]', errMsg(e)));
+  return {
+    kind: 'pg',
+    query: async (sql, params = []) => { const n = toPg(sql, params); const r = await pool.query(n.text, n.values); return [r.rows, r.fields]; },
+    end: () => pool.end(),
+  };
+}
+
+export function makeFu(c: DbConf): FuDb {
+  return c.type === 'pg' ? pgFu(c) : mysqlFu(makePool(c, 'utf8', 5));
+}
+
+/** INSERT ... ถ้าซ้ำ key ให้แก้ค่า — เขียนตามชนิดฐาน */
+export function upsertSql(kind: FuKind, table: string, cols: string[], keys: string[], update: string[], touch = '') {
+  const head = `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`;
+  if (kind === 'pg') {
+    const set = update.map(c => `${c} = EXCLUDED.${c}`).concat(touch ? [`${touch} = CURRENT_TIMESTAMP`] : []);
+    return `${head} ON CONFLICT (${keys.join(', ')}) DO UPDATE SET ${set.join(', ')}`;
+  }
+  return `${head} ON DUPLICATE KEY UPDATE ${update.map(c => `${c} = VALUES(${c})`).join(', ')}`;
+}
+
 export let hos: Pool;
 export let hosTis: Pool;
-export let fu: Pool;
+export let fu: FuDb;
 export let T = { followup: '', geo: '', users: '', log: '', site: '' };
-export const tableNames = (prefix: string) => ({
-  followup: '`' + prefix + 'missed_appt_followup`',
-  geo: '`' + prefix + 'rpst_geo`',
-  users: '`' + prefix + 'app_users`',
-  log: '`' + prefix + 'access_log`',
-  site: '`' + prefix + 'site_config`',
-});
+export const tableNames = (prefix: string, kind: FuKind = 'mysql') => {
+  const qt = (n: string) => (kind === 'pg' ? `"${prefix}${n}"` : '`' + prefix + n + '`');
+  return { followup: qt('missed_appt_followup'), geo: qt('rpst_geo'), users: qt('app_users'), log: qt('access_log'), site: qt('site_config') };
+};
 
 /** สร้างการเชื่อมต่อตามค่าตั้งปัจจุบัน (เรียกหลัง loadConfig/applyConfig) */
 export async function initDb() {
   const old = [hos, hosTis, fu].filter(Boolean);
   hos = makePool(cfg.hos, 'utf8', 10);
   hosTis = makePool(cfg.hos, 'tis620', 5);
-  fu = makePool(cfg.fu, 'utf8', 5);
-  T = tableNames(fuCfg.prefix);
+  fu = makeFu(cfg.fu);
+  T = tableNames(fuCfg.prefix, fu.kind);
   fuReady = false; fuError = '';
   await Promise.all(old.map(p => p.end().catch(() => undefined)));
 }
 
 export type Row = Record<string, any>;
-export async function q<T = Row>(pool: Pool, sql: string, params: unknown[] = []): Promise<T[]> {
-  const [rows] = await pool.query(sql, params);
+export async function q<T = Row>(pool: Pool | FuDb, sql: string, params: unknown[] = []): Promise<T[]> {
+  const [rows] = await (pool as FuDb).query(sql, params);
   return rows as T[];
 }
 
 /* ---------- ตารางของฐานข้อมูลการติดตาม ---------- */
+/** PostgreSQL: ตารางชุดเดียวกัน (ชื่อ index ขึ้นต้นด้วย prefix เพราะ index ใน PostgreSQL ต้องไม่ซ้ำทั้ง schema) */
+export const FU_TABLE_DDL_PG = (t: ReturnType<typeof tableNames>, prefix: string) => {
+  const ix = (n: string) => `"${prefix}${n}"`;
+  return [
+    { key: 'followup', name: t.followup, label: 'บันทึกการติดตาม', sql: [`CREATE TABLE IF NOT EXISTS ${t.followup} (
+        id SERIAL PRIMARY KEY,
+        hospcode VARCHAR(10) NOT NULL DEFAULT '',
+        fy SMALLINT NOT NULL,
+        hn VARCHAR(20) NOT NULL,
+        followup_date DATE NOT NULL,
+        method VARCHAR(40) NOT NULL,
+        result VARCHAR(60) NOT NULL,
+        new_appt_date DATE NULL,
+        staff VARCHAR(100) NULL,
+        note VARCHAR(500) NULL,
+        created_by VARCHAR(50) NULL,
+        created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP)`,
+      `CREATE INDEX IF NOT EXISTS ${ix('fu_h_fy_hn')} ON ${t.followup} (hospcode, fy, hn)`] },
+    { key: 'geo', name: t.geo, label: 'พิกัดหมุดหน่วยบริการ', sql: [`CREATE TABLE IF NOT EXISTS ${t.geo} (
+        hospcode VARCHAR(10) NOT NULL DEFAULT '',
+        code VARCHAR(10) NOT NULL,
+        lat DOUBLE PRECISION NOT NULL,
+        lng DOUBLE PRECISION NOT NULL,
+        updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (hospcode, code))`] },
+    { key: 'users', name: t.users, label: 'บัญชีสำรอง (ผู้ดูแล)', sql: [`CREATE TABLE IF NOT EXISTS ${t.users} (
+        username VARCHAR(50) NOT NULL PRIMARY KEY,
+        password_hash VARCHAR(100) NOT NULL,
+        display_name VARCHAR(100) NOT NULL,
+        active SMALLINT NOT NULL DEFAULT 1,
+        created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP)`] },
+    { key: 'log', name: t.log, label: 'log การเข้าถึงข้อมูล (PDPA)', sql: [`CREATE TABLE IF NOT EXISTS ${t.log} (
+        id BIGSERIAL PRIMARY KEY,
+        hospcode VARCHAR(10) NOT NULL DEFAULT '',
+        username VARCHAR(50) NULL,
+        action VARCHAR(40) NOT NULL,
+        hn VARCHAR(20) NULL,
+        detail VARCHAR(255) NULL,
+        ip VARCHAR(45) NULL,
+        created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP)`,
+      `CREATE INDEX IF NOT EXISTS ${ix('log_hn')} ON ${t.log} (hn)`,
+      `CREATE INDEX IF NOT EXISTS ${ix('log_user_time')} ON ${t.log} (username, created_at)`,
+      `CREATE INDEX IF NOT EXISTS ${ix('log_h_time')} ON ${t.log} (hospcode, created_at)`] },
+    { key: 'site', name: t.site, label: 'ค่าตั้งรายโรงพยาบาล', sql: [`CREATE TABLE IF NOT EXISTS ${t.site} (
+        hospcode VARCHAR(10) NOT NULL PRIMARY KEY,
+        site_json TEXT NOT NULL,
+        source VARCHAR(10) NOT NULL DEFAULT 'manual',
+        updated_by VARCHAR(50) NULL,
+        updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP)`] },
+  ];
+};
+
 export const FU_TABLE_DDL = (t: ReturnType<typeof tableNames>) => [
   { key: 'followup', name: t.followup, label: 'บันทึกการติดตาม', sql: `CREATE TABLE IF NOT EXISTS ${t.followup} (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -127,7 +237,7 @@ export const FU_TABLE_DDL = (t: ReturnType<typeof tableNames>) => [
  * ตารางจากเวอร์ชันก่อน (โรงพยาบาลเดียว) ยังไม่มีคอลัมน์ hospcode → เพิ่มคอลัมน์
  * และกำหนดข้อมูลเดิมให้เป็นของโรงพยาบาล legacyHosp (รหัสของค่ากลาง)
  */
-async function addHospcode(pool: Pool, table: string, legacyHosp: string, after: string, extra: string[] = []) {
+async function addHospcode(pool: Pool | FuDb, table: string, legacyHosp: string, after: string, extra: string[] = []) {
   try { await pool.query(`ALTER TABLE ${table} ADD COLUMN hospcode VARCHAR(10) NOT NULL DEFAULT '' AFTER ${after}`); }
   catch (e: any) { if (e?.errno === 1060) return; throw e; }   // 1060 = มีคอลัมน์อยู่แล้ว
   if (legacyHosp) await pool.query(`UPDATE ${table} SET hospcode = ? WHERE hospcode = ''`, [legacyHosp]);
@@ -135,9 +245,19 @@ async function addHospcode(pool: Pool, table: string, legacyHosp: string, after:
 }
 
 /** สร้างตาราง (ถ้ายังไม่มี) + เพิ่มคอลัมน์ created_by ให้ตารางจากเวอร์ชัน PHP เดิม */
-export async function createFuTables(pool: Pool, prefix: string, legacyHosp = ''): Promise<Array<{ table: string; label: string; ok: boolean; error?: string }>> {
-  const t = tableNames(prefix);
+export async function createFuTables(pool: Pool | FuDb, prefix: string, legacyHosp = ''): Promise<Array<{ table: string; label: string; ok: boolean; error?: string }>> {
   const out: Array<{ table: string; label: string; ok: boolean; error?: string }> = [];
+  if ((pool as FuDb).kind === 'pg') {
+    const t = tableNames(prefix, 'pg');
+    for (const d of FU_TABLE_DDL_PG(t, prefix)) {
+      try {
+        for (const sql of d.sql) await (pool as FuDb).query(sql);
+        out.push({ table: d.name.replace(/"/g, ''), label: d.label, ok: true });
+      } catch (e) { out.push({ table: d.name.replace(/"/g, ''), label: d.label, ok: false, error: errMsg(e) }); }
+    }
+    return out;
+  }
+  const t = tableNames(prefix);
   for (const d of FU_TABLE_DDL(t)) {
     try {
       await pool.query(d.sql);
@@ -158,8 +278,8 @@ export async function createFuTables(pool: Pool, prefix: string, legacyHosp = ''
 }
 
 /** ตรวจว่าตารางครบและใช้งานได้ (กรณีไม่ให้ระบบสร้างตารางเอง) */
-export async function checkFuTables(pool: Pool, prefix: string) {
-  const t = tableNames(prefix);
+export async function checkFuTables(pool: Pool | FuDb, prefix: string) {
+  const t = tableNames(prefix, (pool as FuDb).kind === 'pg' ? 'pg' : 'mysql');
   for (const name of Object.values(t)) await pool.query(`SELECT 1 FROM ${name} LIMIT 1`);
   await pool.query(`SELECT created_by, hospcode FROM ${t.followup} LIMIT 1`);
   await pool.query(`SELECT hospcode FROM ${t.geo} LIMIT 1`);

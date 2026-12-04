@@ -8,7 +8,7 @@
 import '../tz';
 import readline from 'node:readline';
 import { setupBmsConf } from '../config';
-import { openSession } from '../bms';
+import { bmsSql, normDate, openSession } from '../bms';
 import { bmsSrc } from '../hossrc';
 import { APPT_SQL, VISIT_SQL } from '../appt';
 import { addDays, errMsg, todayYmd } from '../util';
@@ -29,6 +29,15 @@ async function main() {
   for (const t of TABLES) {
     try { await src.q(`SELECT 1 AS x FROM ${t} LIMIT 1`); console.log(`  ✓ ${t}`); }
     catch (e) { console.log(`  ✗ ${t} — ${errMsg(e)}`); }
+  }
+  // รูปแบบวันที่ที่ API ส่งมา (แสดงเฉพาะรูปแบบ ตัวเลขเป็น 9 — ไม่แสดงข้อมูลจริง)
+  const shape = (v: unknown) => (v === null || v === undefined ? String(v) : `${typeof v} "${String(v).replace(/\d/g, '9')}"`);
+  for (const [label, sql] of [['oapp', 'SELECT vstdate, nextdate, MIN(vstdate) AS mn FROM oapp WHERE nextdate IS NOT NULL GROUP BY vstdate, nextdate LIMIT 1'],
+    ['ovst', 'SELECT vstdate, vsttime FROM ovst ORDER BY vn DESC LIMIT 1']] as const) {
+    try {
+      const r = (await bmsSql(s, sql, {}, conf, true))[0] ?? {};
+      console.log(`\n  รูปแบบวันที่ ${label}: ` + Object.entries(r).map(([k, v]) => `${k}=${shape(v)}${typeof v === 'string' && normDate(v) !== v ? ' → แปลงเป็นเวลาไทย' : ''}`).join(' · '));
+    } catch (e) { console.log(`  รูปแบบวันที่ ${label}: อ่านไม่ได้ — ${errMsg(e)}`); }
   }
   const clinics = (await src.q('SELECT clinic FROM clinic ORDER BY clinic LIMIT 3')).map(r => String(r.clinic));
   if (clinics.length) {

@@ -22,6 +22,8 @@ export const SITE_FILE = path.join(CONFIG_DIR, 'site.json');
 /* ====================== ชนิดข้อมูล ====================== */
 export interface DbConf {
   host: string; port: number; database: string; user: string; password: string;
+  /** ชนิดฐาน (ใช้กับฐานบันทึกการติดตามเท่านั้น): mysql (ค่าเริ่มต้น — MySQL/MariaDB) หรือ pg (PostgreSQL) */
+  type?: 'mysql' | 'pg';
   /** TLS: off = ไม่ใช้ · on = เข้ารหัส (ไม่ตรวจใบรับรอง เช่น MySQL 8 ในคลัสเตอร์ที่ใช้ใบรับรอง self-signed) · verify = เข้ารหัส + ตรวจใบรับรอง */
   ssl?: 'off' | 'on' | 'verify';
   /** ยอมให้ขอ RSA public key จาก server (MySQL 8 caching_sha2_password แบบไม่ใช้ TLS) — ใช้เมื่อเปิด TLS ไม่ได้เท่านั้น */
@@ -272,6 +274,11 @@ function envOverrides(s: Settings): Settings {
     o[k].database = str(pre + 'NAME', o[k].database);
     o[k].user = str(pre + 'USER', o[k].user);
     o[k].password = process.env[pre + 'PASS'] !== undefined && E(pre + 'USER') !== undefined ? (process.env[pre + 'PASS'] ?? '') : o[k].password;
+    if (k === 'followup') {
+      const ty = E('FU_DB_TYPE');
+      if (ty !== undefined) o.followup.type = /^(pg|postgres|postgresql)$/i.test(ty) ? 'pg' : 'mysql';
+      if (o.followup.type === 'pg' && E('FU_DB_PORT') === undefined && o.followup.port === 3306) o.followup.port = 5432;
+    }
     const ssl = E(pre + 'SSL');
     if (ssl !== undefined) o[k].ssl = /^verify$/i.test(ssl) ? 'verify' : /^(1|true|on|yes)$/i.test(ssl) ? 'on' : 'off';
     if (E(pre + 'ALLOW_PUBKEY') !== undefined) o[k].allowPublicKey = bool(pre + 'ALLOW_PUBKEY', false);

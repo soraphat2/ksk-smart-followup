@@ -44,7 +44,7 @@ export async function requireLogin(req: Request, res: Response, next: NextFuncti
   const u = req.session.user;
   if (!u) return toLogin(req, res);
   if (u.source === 'bms' && (!req.session.bms || Date.now() > req.session.bms.exp)) {
-    await logAccess(u.username, 'bms_expired', null, null, req.ip);
+    await logAccess(u.username, 'bms_expired', null, null, req.ip, req.session.bms?.hospcode ?? '');
     return req.session.destroy(() => toLogin(req, res, 'bms'));
   }
   if (u.source === 'hosxp' && Date.now() - (u.checkedAt ?? 0) > authCfg.recheckMinutes * 60000) {
@@ -91,13 +91,13 @@ export async function loginWithBms(req: Request, res: Response, sessionId: strin
   } catch (e) {
     const reason = e instanceof BmsExpired ? 'bms_expired' : e instanceof BmsError ? 'bms_' + e.code : 'bms_error';
     console.error('[login:bms]', errMsg(e));
-    await logAccess(undefined, 'login_fail', null, reason + ': ' + errMsg(e).slice(0, 180), req.ip);
+    await logAccess(undefined, 'login_fail', null, reason + ': ' + errMsg(e).slice(0, 180), req.ip, '');
     if (e instanceof BmsExpired) return fail(401, e.message);
     if (e instanceof BmsError && e.code === 403) return fail(403, e.message);
     return fail(502, 'ติดต่อ HOSxP (BMS API) ไม่สำเร็จ: ' + errMsg(e));
   }
   if (bmsCfg.allowPositions.length && !bmsCfg.allowPositions.some(p => p.trim().toLowerCase() === b.position.toLowerCase())) {
-    await logAccess(bmsUsername(b), 'login_fail', null, 'bms_position_not_allowed: ' + b.position, req.ip);
+    await logAccess(bmsUsername(b), 'login_fail', null, 'bms_position_not_allowed: ' + b.position, req.ip, b.hospcode);
     return fail(403, 'ตำแหน่งของบัญชีนี้ยังไม่ได้รับสิทธิ์ใช้ระบบ กรุณาติดต่อผู้ดูแลระบบ');
   }
   const user = { username: bmsUsername(b), name: b.position ? `${b.name} (${b.position})` : b.name, source: 'bms' as const };
@@ -107,7 +107,7 @@ export async function loginWithBms(req: Request, res: Response, sessionId: strin
     req.session.bms = b;
     csrfToken(req);
     req.session.save(() => {
-      void logAccess(user.username, 'login', null, `bms ${b.dialect} ${b.version}`.slice(0, 255), req.ip);
+      void logAccess(user.username, 'login', null, `bms ${b.dialect} ${b.version}`.slice(0, 255), req.ip, b.hospcode);
       res.redirect(next);
     });
   });
@@ -174,9 +174,9 @@ auth.post('/login',
   });
 
 auth.post('/logout', checkCsrf, (req, res) => {
-  const who = req.session.user?.username;
+  const who = req.session.user?.username, hc = req.session.bms?.hospcode;
   req.session.destroy(() => {
-    void logAccess(who, 'logout', null, null, req.ip);
+    void logAccess(who, 'logout', null, null, req.ip, hc);
     res.redirect('login');
   });
 });

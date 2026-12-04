@@ -1,0 +1,15 @@
+.st-wrap { max-width: 1180px; }
+.st-card { border: 0; border-radius: 16px; box-shadow: 0 4px 18px rgba(15, 40, 80, .07); margin-bottom: 18px; }
+.st-card h2 { font-size: 1.1rem; font-weight: 600; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.st-card h2 > i { color: #1f9d55; }
+.st-card h3 { font-size: .95rem; font-weight: 600; }
+.st-hint { font-size: .82rem; color: #6b7280; font-weight: 400; }
+.st-table th { font-weight: 500; font-size: .85rem; color: #4b5563; }
+.st-key { font-size: .7rem; color: #9ca3af; margin-top: 2px; }
+.st-names { font-size: .75rem; color: #4b5563; margin-top: 3px; line-height: 1.4; }
+.st-mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .88rem; }
+.st-results { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.st-bar { position: sticky; bottom: 0; background: rgba(255, 255, 255, .96); backdrop-filter: blur(4px); border-top: 1px solid #e5e7eb;
+  padding: 12px 4px; display: flex; gap: 10px; align-items: center; justify-content: flex-end; z-index: 5; }
+.st-msg { margin-right: auto; font-size: .9rem; }
+fieldset:disabled .rm, fieldset:disabled .add, fieldset:disabled #addClinic, fieldset:disabled #addUnit { display: none; }

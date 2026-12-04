@@ -292,7 +292,7 @@ function payload() {
     hosxp: hxConf(),
     followup: { ...fuConf(), autoCreate: $('fu_auto').checked },
     site: {
-      appName: v('st_app'), hospitalName: v('st_name'), shortName: v('st_short'), footer: v('st_footer'),
+      appName: v('st_app'), hospitalName: v('st_name'), hospitalCode: S.hx?.hospcode || S.hx?.hospital?.code || '', shortName: v('st_short'), footer: v('st_footer'),
       clinics: [...S.selected.values()].map(c => ({ code: c.code, abbr: c.abbr, name: c.name.replace(/^คลินิก/, '').trim() || c.name, color: c.color })),
       labs,
       htCheck: { enabled: $('ht_on').checked, clinic: $('ht_clinic').value, icd: v('ht_icd'), drugs: [...S.drugs.values()].map(d => ({ icode: d.icode, group: d.group })) },

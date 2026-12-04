@@ -1,6 +1,6 @@
 /* API: รายละเอียดผู้ป่วย (popup), บันทึก/ลบการติดตาม, บันทึกพิกัดหมุด รพ.สต. */
 import { Router, Request, Response } from 'express';
-import { FU_METHODS, FU_RESULTS, HT_CLINIC, HT_DRUGS, HT_ICD, RISK_LABS, RPST_UNITS } from './config';
+import { curHosp, sc } from './config';
 import { ensureFu, fu, logAccess, q, Row, T } from './db';
 import { NeedBmsSession, srcFor } from './hossrc';
 import { BmsError, BmsExpired } from './bms';
@@ -32,12 +32,13 @@ function fail(req: Request, res: Response, e: unknown, where: string) {
 
 async function fuList(hn: string, fy: number) {
   return q(fu, `SELECT id, followup_date, method, result, new_appt_date, staff, note, created_by, created_at
-      FROM ${T.followup} WHERE hn = ? AND fy = ? ORDER BY followup_date DESC, id DESC`, [hn, fy]);
+      FROM ${T.followup} WHERE hospcode = ? AND hn = ? AND fy = ? ORDER BY followup_date DESC, id DESC`, [curHosp(), hn, fy]);
 }
 
 /* ---------- รายละเอียดผู้ป่วยรายคน ---------- */
 api.get('/detail', async (req, res) => {
   try {
+    const { HT_CLINIC, HT_DRUGS, HT_ICD, RISK_LABS } = sc();
     const hn = needHn(req.query.hn);
     const P = parseParams(req.query as Record<string, unknown>);
     const { grace, start, end, fy } = P;
@@ -200,6 +201,7 @@ function postFy(v: unknown): number {
 }
 api.post('/followup/add', async (req, res) => {
   try {
+    const { FU_METHODS, FU_RESULTS } = sc();
     const st = await ensureFu();
     if (!st.ready) throw new BadRequest('ยังเชื่อมฐานข้อมูลบันทึกการติดตามไม่ได้');
     const b = req.body as Record<string, unknown>;
@@ -210,9 +212,9 @@ api.post('/followup/add', async (req, res) => {
     if (!FU_RESULTS.includes(rs)) throw new BadRequest('ผลการติดตามไม่ถูกต้อง');
     if (nd !== '' && !validDate(nd)) throw new BadRequest('วันนัดใหม่ไม่ถูกต้อง');
     const user = req.session.user!;
-    await fu.query(`INSERT INTO ${T.followup} (fy, hn, followup_date, method, result, new_appt_date, staff, note, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [fy, hn, d, m, rs, nd || null, str(b.staff).trim().slice(0, 100) || null, str(b.note).trim().slice(0, 500) || null, user.username]);
+    await fu.query(`INSERT INTO ${T.followup} (hospcode, fy, hn, followup_date, method, result, new_appt_date, staff, note, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [curHosp(), fy, hn, d, m, rs, nd || null, str(b.staff).trim().slice(0, 100) || null, str(b.note).trim().slice(0, 500) || null, user.username]);
     await logAccess(user.username, 'followup_add', hn, `${d} ${m} ${rs}`, ip(req));
     res.json({ ok: true, followups: await fuList(hn, fy) });
   } catch (e) { fail(req, res, e, 'followup_add'); }
@@ -225,8 +227,9 @@ api.post('/followup/del', async (req, res) => {
     const b = req.body as Record<string, unknown>;
     const hn = needHn(b.hn), fy = postFy(b.fy), id = toInt(b.id);
     const user = req.session.user!;
-    const old = await q(fu, `SELECT followup_date, method, result FROM ${T.followup} WHERE id = ? AND hn = ? AND fy = ?`, [id, hn, fy]);
-    await fu.query(`DELETE FROM ${T.followup} WHERE id = ? AND hn = ? AND fy = ?`, [id, hn, fy]);
+    const hc = curHosp();
+    const old = await q(fu, `SELECT followup_date, method, result FROM ${T.followup} WHERE hospcode = ? AND id = ? AND hn = ? AND fy = ?`, [hc, id, hn, fy]);
+    await fu.query(`DELETE FROM ${T.followup} WHERE hospcode = ? AND id = ? AND hn = ? AND fy = ?`, [hc, id, hn, fy]);
     if (old[0]) await logAccess(user.username, 'followup_del', hn, `id=${id} ${old[0].followup_date} ${old[0].method} ${old[0].result}`, ip(req));
     res.json({ ok: true, followups: await fuList(hn, fy) });
   } catch (e) { fail(req, res, e, 'followup_del'); }
@@ -239,11 +242,11 @@ api.post('/rpstgeo', async (req, res) => {
     if (!st.ready) throw new BadRequest('ยังเชื่อมฐานข้อมูลบันทึกพิกัดไม่ได้');
     const b = req.body as Record<string, unknown>;
     const code = str(b.code), lat = Number(str(b.lat)), lng = Number(str(b.lng));
-    if (!RPST_UNITS.some(u => u[0] === code)) throw new BadRequest('รหัสหน่วยบริการไม่ถูกต้อง');
+    if (!sc().RPST_UNITS.some(u => u[0] === code)) throw new BadRequest('รหัสหน่วยบริการไม่ถูกต้อง');
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 5 || lat > 21 || lng < 97 || lng > 106)
       throw new BadRequest('พิกัดอยู่นอกประเทศไทย');
-    await fu.query(`INSERT INTO ${T.geo} (code, lat, lng) VALUES (?, ?, ?)
-                    ON DUPLICATE KEY UPDATE lat = VALUES(lat), lng = VALUES(lng)`, [code, lat, lng]);
+    await fu.query(`INSERT INTO ${T.geo} (hospcode, code, lat, lng) VALUES (?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE lat = VALUES(lat), lng = VALUES(lng)`, [curHosp(), code, lat, lng]);
     await logAccess(req.session.user!.username, 'rpst_geo', null, `${code} ${lat},${lng}`, ip(req));
     res.json({ ok: true });
   } catch (e) { fail(req, res, e, 'rpstgeo'); }

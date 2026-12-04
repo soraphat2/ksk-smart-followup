@@ -4,7 +4,9 @@ import express, { Express, NextFunction, Request, Response } from 'express';
 import session from 'express-session';
 import createMemoryStore from 'memorystore';
 import helmet from 'helmet';
-import { bmsCfg, CLINICS, cfg, defaultSite, isConfigured, loadConfig, ROOT, SITE } from './config';
+import { bmsCfg, cfg, DEFAULT_CTX, defaultSite, isConfigured, loadConfig, ROOT, sc, SITE, siteStore } from './config';
+import { ctxFor, isMulti } from './sites';
+import { settingsRouter } from './settings';
 import { ensureFu, initDb, logAccess } from './db';
 import { auth, bmsLimiter, checkCsrf, csrfToken, loginWithBms, requireLogin } from './auth';
 import { BmsError, BmsExpired } from './bms';
@@ -46,6 +48,20 @@ function baseApp(trustProxy: boolean | number, secure: boolean): Express {
   return app;
 }
 
+/** ข้อผิดพลาดจาก BMS API ในหน้าเว็บ → หน้าแจ้งเตือนที่อ่านเข้าใจ */
+function bmsFail(req: express.Request, res: express.Response, next: express.NextFunction, e: unknown) {
+  if (e instanceof BmsExpired) {
+    void logAccess(req.session.user?.username, 'bms_expired', null, null, req.ip, req.session.bms?.hospcode ?? '');
+    return req.session.destroy(() => res.redirect('login?e=bms'));
+  }
+  if (e instanceof NeedBmsSession) return res.status(409).render('notice', { title: 'ต้องเปิดจาก HOSxP', message: e.message, csrf: csrfToken(req) });
+  if (e instanceof BmsError) {
+    console.error('[bms]', e.message);
+    return res.status(502).render('notice', { title: 'อ่านข้อมูลผ่าน BMS API ไม่สำเร็จ', message: e.message, csrf: csrfToken(req) });
+  }
+  next(e);
+}
+
 /** ไม่ให้ bms-session-id หลุดลง log */
 const hideSid = (u: string) => u.replace(/((?:bms[-_]session[-_]id|marketplace[-_]token|hxp_token)=)[^&]*/gi, '$1***');
 /** พารามิเตอร์ที่ HOSxP แนบมาตอนเปิด addon — ตัดออกจาก URL ทันที (token ห้ามค้างใน URL/ประวัติเบราว์เซอร์) */
@@ -81,7 +97,11 @@ function buildMainApp(): Express {
     next();
   });
   app.use(express.urlencoded({ extended: false, limit: '20kb' }));
-  app.use((req, res, next) => { res.locals.SITE = SITE; next(); });
+  // หน้าก่อนเข้าสู่ระบบ: หลายโรงพยาบาลใช้ร่วมกัน → ไม่แสดงชื่อโรงพยาบาลใดโรงพยาบาลหนึ่ง
+  app.use((req, res, next) => {
+    res.locals.SITE = isMulti() ? { ...SITE, hospital: { ...SITE.hospital, name: 'สำหรับโรงพยาบาลที่ใช้ HOSxP' } } : SITE;
+    next();
+  });
   app.get('/setup', (_req, res) => res.redirect('login'));   // ตั้งค่าแล้ว: ปิดหน้าติดตั้ง
 
   // HOSxP เปิดระบบด้วย ?bms-session-id=... → เข้าสู่ระบบให้อัตโนมัติ แล้วตัด id ออกจาก URL ทันที
@@ -95,14 +115,27 @@ function buildMainApp(): Express {
   });
   app.use(auth);
   app.use(requireLogin);
+  // ค่าของโรงพยาบาลผู้ใช้ (รหัสจาก session ของ HOSxP ที่ตรวจกับ hosxp.net แล้ว — ผู้ใช้แก้เองไม่ได้)
+  app.use(async (req, res, next) => {
+    try {
+      const b = req.session.bms;
+      let src = null;
+      try { src = srcFor(req); } catch { /* บัญชีสำรองที่อ่าน HOSxP ไม่ได้ */ }
+      const ctx = await ctxFor(b ? b.hospcode : DEFAULT_CTX.hospcode, src);
+      res.locals.SITE = ctx.SITE;
+      res.locals.siteAuto = ctx.auto;
+      siteStore.run(ctx, () => next());
+    } catch (e) { bmsFail(req, res, next, e); }
+  });
   app.use(checkCsrf);
   app.use('/api', api);
+  app.use(settingsRouter());
 
   app.get('/', async (req, res, next) => {
     try {
-      if (!CLINICS.size) {
+      if (!sc().CLINICS.size) {
         return res.status(500).render('notice', { title: 'ยังไม่ได้ตั้งค่าคลินิก',
-          message: 'ไม่พบรายการคลินิกหลักใน config/site.json — ให้ผู้ดูแลระบบตั้งค่า (ดู README หัวข้อ "ไฟล์ตั้งค่า")' });
+          message: 'ยังไม่มีคลินิกหลักของโรงพยาบาลนี้ — ไปที่หน้า "ตั้งค่าโรงพยาบาล" เพื่อเลือกคลินิก', csrf: csrfToken(req), settingsLink: true });
       }
       const user = req.session.user!;
       const r = await buildReport(srcFor(req), req.query as Record<string, unknown>, user, csrfToken(req));
@@ -114,18 +147,7 @@ function buildMainApp(): Express {
         return;
       }
       res.render('index', r.vm);
-    } catch (e) {
-      if (e instanceof BmsExpired) {
-        void logAccess(req.session.user?.username, 'bms_expired', null, null, req.ip);
-        return req.session.destroy(() => res.redirect('login?e=bms'));
-      }
-      if (e instanceof NeedBmsSession) return res.status(409).render('notice', { title: 'ต้องเปิดจาก HOSxP', message: e.message, csrf: csrfToken(req) });
-      if (e instanceof BmsError) {
-        console.error('[report:bms]', e.message);
-        return res.status(502).render('notice', { title: 'อ่านข้อมูลผ่าน BMS API ไม่สำเร็จ', message: e.message, csrf: csrfToken(req) });
-      }
-      next(e);
-    }
+    } catch (e) { bmsFail(req, res, next, e); }
   });
   app.use(errorHandler);
   return app;

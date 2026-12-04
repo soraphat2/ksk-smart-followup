@@ -219,7 +219,8 @@ export function setupRouter(onDone: () => Promise<void>): Router {
 
     const site: Site = defaultSite();
     site.appName = s(b.site?.appName, 60) || site.appName;
-    site.hospital = { name: s(b.site?.hospitalName, 120) || 'โรงพยาบาล', shortName: s(b.site?.shortName, 60) || s(b.site?.hospitalName, 60) || 'รพ.', footer: s(b.site?.footer, 200) || site.hospital.footer };
+    const hcode = bmsSess?.hospcode || s(b.site?.hospitalCode, 5);
+    site.hospital = { code: /^\d{5}$/.test(hcode) ? hcode : '', name: s(b.site?.hospitalName, 120) || 'โรงพยาบาล', shortName: s(b.site?.shortName, 60) || s(b.site?.hospitalName, 60) || 'รพ.', footer: s(b.site?.footer, 200) || site.hospital.footer };
     const clinics = Array.isArray(b.site?.clinics) ? b.site.clinics : [];
     site.clinics = clinics.slice(0, 20).map((c: any, i: number) => ({
       code: s(c.code, 10), abbr: s(c.abbr, 12) || s(c.code, 10), name: s(c.name, 100) || s(c.code, 10),

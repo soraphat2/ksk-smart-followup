@@ -27,6 +27,7 @@
     <% if (hasArea) { %><button class="btn btn-sql px-3" data-bs-toggle="modal" data-bs-target="#mapModal"><i class="bi bi-geo-alt-fill me-1"></i> สรุปยอดแผนที่ รพ.สต.</button><% } %>
     <button class="btn btn-sql px-3" data-bs-toggle="modal" data-bs-target="#fuRepModal"><i class="bi bi-clipboard2-check-fill me-1"></i> รายงานผู้ที่ติดตามแล้ว (<%= nf(fuHnCount) %>)</button>
     <button class="btn btn-sql px-3" data-bs-toggle="modal" data-bs-target="#sqlModal"><i class="bi bi-code-slash me-1"></i> ดู SQL / นิยาม</button>
+    <a class="btn btn-sql px-3" href="settings" title="ตั้งค่าคลินิก / LAB / ยา / พื้นที่ ของโรงพยาบาลนี้"><i class="bi bi-gear-fill me-1"></i> ตั้งค่าโรงพยาบาล</a>
     <form method="post" action="logout" class="d-flex align-items-center gap-2 m-0">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
       <span class="small"><i class="bi bi-person-circle me-1"></i><%= user.name %></span>
@@ -36,6 +37,11 @@
 </div>
 
 <div class="container-fluid px-3 px-xl-4 pb-2">
+  <% if (typeof siteAuto !== 'undefined' && siteAuto) { %>
+  <div class="alert alert-warning d-flex align-items-center gap-2 py-2"><i class="bi bi-magic"></i>
+    <div>ระบบตั้งค่าคลินิก / รหัส LAB / ยาความดัน ของโรงพยาบาลนี้ <b>อัตโนมัติจากชื่อใน HOSxP</b> — กรุณาตรวจสอบและบันทึกที่
+      <a href="settings" class="alert-link">หน้าตั้งค่าโรงพยาบาล</a></div></div>
+  <% } %>
 
   <!-- ===== ตัวกรอง ===== -->
   <form class="filterbar mb-3" method="get" action="./">

@@ -12,6 +12,7 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export const ROOT = path.resolve(__dirname, '..');
 export const CONFIG_DIR = path.join(ROOT, 'config');
@@ -32,7 +33,7 @@ export type HosSource = 'mysql' | 'bms';
 export interface BmsConf {
   /** URL ของ PasteJSON (แปลง bms-session-id → bms_url + Bearer) */
   pasteUrl: string;
-  /** รหัสสถานพยาบาล 5 หลัก — รับเฉพาะ session ของโรงพยาบาลนี้ */
+  /** รหัสสถานพยาบาลที่รับ: '' หรือ '*' = ทุกโรงพยาบาลที่มี session ของ HOSxP · '11011' หรือ '11011,10957' = เฉพาะรายชื่อ */
   hospitalCode: string;
   /** ชื่อแอปที่ส่งในฟิลด์ app ของ /api/sql (ใช้ทำ log ฝั่ง BMS) */
   app: string;
@@ -54,7 +55,8 @@ export interface SiteClinic { code: string; abbr: string; name: string; color: s
 export interface SiteUnit { code: string; name: string; tmb: string }
 export interface Site {
   appName: string;
-  hospital: { name: string; shortName: string; footer: string };
+  /** code = รหัสสถานพยาบาล 5 หลัก (ใช้แยกข้อมูลเมื่อหลายโรงพยาบาลใช้ระบบเดียวกัน) */
+  hospital: { code: string; name: string; shortName: string; footer: string };
   clinics: SiteClinic[];
   /** key => { ชื่อ, หน่วย, รหัส lab_items_code } — key ใช้ภายใน (FBS, HBA1C, ...) */
   labs: Record<string, { label: string; unit: string; codes: string[] }>;
@@ -87,7 +89,7 @@ export const DEFAULT_LABS: Site['labs'] = {
 export function defaultSite(): Site {
   return {
     appName: 'KSK Smart Follow-up',
-    hospital: { name: 'โรงพยาบาล', shortName: 'รพ.', footer: 'KSK Smart Follow-up · ต้นฉบับพัฒนาโดย กลุ่มงานสุขภาพดิจิทัล โรงพยาบาลเขาสวนกวาง' },
+    hospital: { code: '', name: 'โรงพยาบาล', shortName: 'รพ.', footer: 'KSK Smart Follow-up · ต้นฉบับพัฒนาโดย กลุ่มงานสุขภาพดิจิทัล โรงพยาบาลเขาสวนกวาง' },
     clinics: [],
     labs: JSON.parse(JSON.stringify(DEFAULT_LABS)),
     htCheck: { enabled: false, clinic: '', icd: 'I10', drugs: {} },
@@ -110,10 +112,58 @@ export function defaultSettings(): Settings {
   };
 }
 
+/** แปลง BMS_HOSPITAL_CODE → 'any' หรือรายการรหัส; null = รูปแบบผิด */
+export function allowedHospitals(v: string): 'any' | string[] | null {
+  const t = v.trim();
+  if (t === '' || t === '*') return 'any';
+  const a = t.split(',').map(x => x.trim()).filter(Boolean);
+  return a.length && a.every(x => /^\d{5}$/.test(x)) ? a : null;
+}
+
 /* ====================== ค่าที่โมดูลอื่นใช้ ====================== */
 export type ClinicMeta = [abbr: string, name: string, badge: string, color: string];
 export const OTHER_PALETTE = ['#0ea5e9', '#ec4899', '#84cc16', '#f43f5e', '#a855f7', '#eab308', '#06b6d4', '#f97316', '#64748b', '#10b981'];
 export const CLINIC_PALETTE = ['#2f80ed', '#f59a3c', '#8b5cf6', '#14b8a6', '#e5484d', '#0ea5e9', '#84cc16', '#ec4899'];
+
+/** ค่าของโรงพยาบาลหนึ่งแห่งในรูปที่โมดูลอื่นใช้ — เลือกตามคำขอ (หลายโรงพยาบาลใช้ระบบเดียวกันได้) */
+export interface SiteCtx {
+  hospcode: string;
+  /** true = ระบบเดาค่าจาก HOSxP เอง ยังไม่มีคนตรวจ */
+  auto: boolean;
+  SITE: Site;
+  CLINICS: Map<string, ClinicMeta>;
+  RPST_CHW: string; RPST_AMP: string;
+  RPST_UNITS: Array<[code: string, name: string, tmb: string]>;
+  RPST_AREA: Record<string, Array<[string, '*' | number[]]>>;
+  RISK_LABS: Record<string, [label: string, unit: string, codes: string[]]>;
+  HT_DRUGS: Record<string, string>; HT_CLINIC: string; HT_ICD: string;
+  FU_TARGET: number; FU_METHODS: string[]; FU_RESULTS: string[];
+  DEFAULT_GRACE: number;
+}
+export function buildCtx(site: Site, hospcode = site.hospital.code || '', auto = false): SiteCtx {
+  const badge: Record<string, string> = { DM: 'badge-dm', HT: 'badge-ht', AS: 'badge-as', COPD: 'badge-copd' };
+  return {
+    hospcode, auto, SITE: site,
+    CLINICS: new Map(site.clinics.map((c, i) => [String(c.code),
+      [c.abbr, c.name, badge[c.abbr] ?? 'badge-other', c.color || CLINIC_PALETTE[i % CLINIC_PALETTE.length]] as ClinicMeta])),
+    RPST_CHW: site.area.chw, RPST_AMP: site.area.amp,
+    RPST_UNITS: site.area.units.map(u => [u.code, u.name, u.tmb]),
+    RPST_AREA: Object.fromEntries(Object.entries(site.area.map).map(([t, a]) => [t, a.map(x => [x.unit, x.moo] as [string, '*' | number[]])])),
+    RISK_LABS: Object.fromEntries(Object.entries(site.labs).filter(([, v]) => v.codes.length)
+      .map(([k, v]) => [k, [v.label, v.unit, v.codes.map(String)]])),
+    HT_DRUGS: site.htCheck.enabled ? site.htCheck.drugs : {},
+    HT_CLINIC: site.htCheck.enabled ? site.htCheck.clinic : '',
+    HT_ICD: (site.htCheck.icd || 'I10').toUpperCase(),
+    FU_TARGET: site.followup.target, FU_METHODS: site.followup.methods, FU_RESULTS: site.followup.results,
+    DEFAULT_GRACE: site.defaults.grace,
+  };
+}
+/** ค่าของโรงพยาบาลในคำขอปัจจุบัน (ตั้งโดย middleware) — นอกคำขอใช้ค่ากลาง */
+export const siteStore = new AsyncLocalStorage<SiteCtx>();
+export let DEFAULT_CTX: SiteCtx = buildCtx(defaultSite());
+export const sc = (): SiteCtx => siteStore.getStore() ?? DEFAULT_CTX;
+/** รหัส รพ. ของคำขอปัจจุบัน (ใช้แยกข้อมูลในฐานบันทึกการติดตาม) */
+export const curHosp = () => sc().hospcode;
 
 export let SETTINGS: Settings = defaultSettings();
 export let SITE: Site = defaultSite();
@@ -251,7 +301,7 @@ export function validateSettings(s: Settings): string[] {
   const err: string[] = [];
   const bms = s.hosxp.source === 'bms';
   if (bms) {
-    if (!/^\d{5}$/.test(s.bms.hospitalCode)) err.push('โหมด BMS API ต้องระบุรหัสสถานพยาบาล 5 หลัก (BMS_HOSPITAL_CODE)');
+    if (!allowedHospitals(s.bms.hospitalCode)) err.push('BMS_HOSPITAL_CODE ต้องเป็น * (ทุกโรงพยาบาล) หรือรหัส 5 หลักคั่นด้วย ,');
     if (!/^https:\/\//.test(s.bms.pasteUrl) && !/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(s.bms.pasteUrl)) err.push('BMS_PASTE_URL ต้องเป็น https');
     if (!s.bms.urlSuffixes.length) err.push('ต้องระบุโดเมนของ bms_url ที่ยอมรับ (BMS_URL_SUFFIXES)');
     if (!s.auth.modes.includes('bms')) err.push('โหมด BMS API ต้องเปิดวิธีเข้าสู่ระบบ bms (AUTH_MODE=bms,local)');
@@ -287,19 +337,12 @@ export function applyConfig(settings: Settings, site: Site) {
   authCfg = { ...settings.auth, allowUsers: settings.auth.allowUsers.map(u => u.toLowerCase()) };
   bmsCfg = { ...settings.bms, enabled: settings.hosxp.source === 'bms' };
   hosMysqlReady = !!settings.hosxp.host && !!settings.hosxp.user;
-  const badge: Record<string, string> = { DM: 'badge-dm', HT: 'badge-ht', AS: 'badge-as', COPD: 'badge-copd' };
-  CLINICS = new Map(site.clinics.map((c, i) => [String(c.code),
-    [c.abbr, c.name, badge[c.abbr] ?? 'badge-other', c.color || CLINIC_PALETTE[i % CLINIC_PALETTE.length]] as ClinicMeta]));
-  RPST_CHW = site.area.chw; RPST_AMP = site.area.amp;
-  RPST_UNITS = site.area.units.map(u => [u.code, u.name, u.tmb]);
-  RPST_AREA = Object.fromEntries(Object.entries(site.area.map).map(([t, a]) => [t, a.map(x => [x.unit, x.moo] as [string, '*' | number[]])]));
-  RISK_LABS = Object.fromEntries(Object.entries(site.labs).filter(([, v]) => v.codes.length)
-    .map(([k, v]) => [k, [v.label, v.unit, v.codes.map(String)]]));
-  HT_DRUGS = site.htCheck.enabled ? site.htCheck.drugs : {};
-  HT_CLINIC = site.htCheck.enabled ? site.htCheck.clinic : '';
-  HT_ICD = (site.htCheck.icd || 'I10').toUpperCase();
-  FU_TARGET = site.followup.target; FU_METHODS = site.followup.methods; FU_RESULTS = site.followup.results;
-  DEFAULT_GRACE = site.defaults.grace;
+  // รหัส รพ. ของค่ากลาง: จาก site.json/preset หรือ BMS_HOSPITAL_CODE ที่ระบุไว้ 1 แห่ง
+  const al = allowedHospitals(settings.bms.hospitalCode);
+  if (!site.hospital.code && Array.isArray(al) && al.length === 1) site.hospital.code = al[0];
+  DEFAULT_CTX = buildCtx(site);
+  ({ CLINICS, RPST_CHW, RPST_AMP, RPST_UNITS, RPST_AREA, RISK_LABS, HT_DRUGS, HT_CLINIC, HT_ICD,
+    FU_TARGET, FU_METHODS, FU_RESULTS, DEFAULT_GRACE } = DEFAULT_CTX);
 }
 
 /** โหลดค่าจากไฟล์ + environment; โยน error เมื่อค่าไม่ครบ */

@@ -1,5 +1,5 @@
 /* นิยามสถานะนัด + จับคู่ที่อยู่ -> รพ.สต. */
-import { RPST_AMP, RPST_AREA, RPST_CHW } from './config';
+import { sc } from './config';
 import { addDays, dayDiff } from './util';
 
 export interface ApptRow {
@@ -73,6 +73,7 @@ export const mooNum = (v: unknown) => parseInt(String(v ?? '').replace(/\D/g, ''
 
 /** ที่อยู่ผู้ป่วย -> รหัส PCU | 'OUT' = นอกเขตรับผิดชอบ | 'UNK' = จับคู่ไม่ได้ */
 export function rpstOf(a: Addr): string {
+  const { RPST_CHW, RPST_AMP, RPST_AREA } = sc();
   if (t(a.chwpart) === '' || t(a.amppart) === '') return 'UNK';
   const chw = t(a.chwpart).padStart(2, '0'), amp = t(a.amppart).padStart(2, '0'), tmb = t(a.tmbpart).padStart(2, '0');
   if (chw !== RPST_CHW || amp !== RPST_AMP) return 'OUT';

@@ -154,6 +154,8 @@ npm run add-user -- somchai --disable
 เลือก "ผ่าน BMS Session API" ในขั้นที่ 2 ของหน้าติดตั้ง (หรือตั้ง `HOS_SOURCE=bms`) แล้วให้ผู้ใช้เปิดระบบจากเมนูใน HOSxP
 ระบบไม่ต้องใช้ผู้ใช้ MySQL ของ HOSxP — รายละเอียด ข้อจำกัด และการทดสอบด้วย session จริง (`npm run check-bms`) อยู่ที่ [docs/BMS-API.md](docs/BMS-API.md)
 
+ใช้ลิงก์เดียวกับหลายโรงพยาบาลได้ (`BMS_HOSPITAL_CODE=*`) — แต่ละโรงพยาบาลอ่าน HOSxP ของตน ค่าตั้งและบันทึกแยกกันด้วยรหัสสถานพยาบาล
+
 รันบน container / BMS Developer Portal ด้วย `Dockerfile` ใน repo — ตั้งค่าทั้งหมดผ่าน environment variables ดู [docs/DEPLOY-CONTAINER.md](docs/DEPLOY-CONTAINER.md)
 
 ---
@@ -189,6 +191,8 @@ src/
   db.ts           การเชื่อมต่อ (UTF-8 และ TIS-620), สร้างตาราง, audit log
   hossrc.ts       แหล่งข้อมูล HOSxP แบบกลาง (MySQL ตรง / BMS API) — SQL ใช้ได้ทั้ง MySQL และ PostgreSQL
   bms.ts          BMS Session API client (PasteJSON, /api/sql)
+  sites.ts        ค่าตั้งรายโรงพยาบาล + เดาค่าจาก HOSxP อัตโนมัติ
+  settings.ts     หน้า "ตั้งค่าโรงพยาบาล"
   auth.ts         login / logout / CSRF / ตรวจสิทธิ์ซ้ำ
   hosxpAuth.ts    ตรวจบัญชี opduser
   report.ts       สรุปผลหน้าหลัก + CSV

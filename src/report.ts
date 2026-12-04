@@ -5,8 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  CLINICS, ClinicMeta, FU_METHODS, FU_RESULTS, FU_TARGET, HT_CLINIC, HT_DRUGS, HT_ICD, LIST_LIMIT, OTHER_PALETTE, RISK_LABS, RISK_MONTHS,
-  RISK_OPS, RISK_VITALS, ROOT, RPST_UNITS, SITE, TH_FULL, TH_MON,
+  sc, ClinicMeta, LIST_LIMIT, OTHER_PALETTE, RISK_MONTHS,
+  RISK_OPS, RISK_VITALS, ROOT, TH_FULL, TH_MON,
 } from './config';
 import { ensureFu, fu, q, Row, T } from './db';
 import { HosSrc, showList } from './hossrc';
@@ -18,9 +18,11 @@ import {
 
 /* ---------- แคชรายการที่เปลี่ยนไม่บ่อย (10 นาที) ---------- */
 const TTL = 10 * 60 * 1000;
-let clinicCache: { at: number; list: Array<[string, string]> } | null = null;
+// แคชแยกตามโรงพยาบาล (หลายโรงพยาบาลใช้ระบบเดียวกัน)
+const clinicCache = new Map<string, { at: number; list: Array<[string, string]> }>();
 async function otherClinicList(src: HosSrc): Promise<Array<[string, string]>> {
-  if (clinicCache && Date.now() - clinicCache.at < TTL) return clinicCache.list;
+  const hc = sc().hospcode, hit = clinicCache.get(hc);
+  if (hit && Date.now() - hit.at < TTL) return hit.list;
   const m = new Map<string, string>();
   try {
     for (const r of await src.q('SELECT clinic, name FROM clinic ORDER BY clinic', [], true)) {
@@ -30,30 +32,33 @@ async function otherClinicList(src: HosSrc): Promise<Array<[string, string]>> {
       m.set(code, nm !== '' ? nm : code);
     }
   } catch (e) { console.error('[clinic]', errMsg(e)); }
-  clinicCache = { at: Date.now(), list: [...m] };
-  return clinicCache.list;
+  const list = [...m];
+  clinicCache.set(hc, { at: Date.now(), list });
+  return list;
 }
-let labCache: { at: number; list: Array<[string, string]> } | null = null;
+const labCache = new Map<string, { at: number; list: Array<[string, string]> }>();
 async function labItemList(src: HosSrc): Promise<Array<[string, string]>> {
-  if (labCache && Date.now() - labCache.at < TTL) return labCache.list;
+  const hc = sc().hospcode, hit = labCache.get(hc);
+  if (hit && Date.now() - hit.at < TTL) return hit.list;
   let list: Array<[string, string]> = [];
   try {
     list = (await src.q('SELECT lab_items_code, lab_items_name FROM lab_items ORDER BY lab_items_name LIMIT 4000', [], true))
       .map(r => [String(r.lab_items_code), String(r.lab_items_name ?? '')]);
   } catch (e) { console.error('[lab_items]', errMsg(e)); }
-  labCache = { at: Date.now(), list };
+  labCache.set(hc, { at: Date.now(), list });
   return list;
 }
-let geoCache: { mtime: number; data: unknown } | null = null;
+let geoCache: { file: string; mtime: number; data: unknown } | null = null;
 function tambonGeo(): unknown {
+  const { SITE } = sc();
   if (!SITE.area.geojson) return null;
   const f = path.join(ROOT, 'data', path.basename(SITE.area.geojson));   // ไฟล์ต้องอยู่ในโฟลเดอร์ data/
   try {
     const st = fs.statSync(f);
-    if (geoCache && geoCache.mtime === st.mtimeMs) return geoCache.data;
+    if (geoCache && geoCache.file === f && geoCache.mtime === st.mtimeMs) return geoCache.data;
     const tg = JSON.parse(fs.readFileSync(f, 'utf8'));
     const data = tg && Array.isArray(tg.features) ? tg : null;
-    geoCache = { mtime: st.mtimeMs, data };
+    geoCache = { file: f, mtime: st.mtimeMs, data };
     return data;
   } catch { return null; }
 }
@@ -76,6 +81,7 @@ export type ReportResult =
   | { kind: 'csv'; filename: string; body: string; action: string };
 
 export async function buildReport(src: HosSrc, query: Record<string, unknown>, user: { username: string; name: string }, csrf: string): Promise<ReportResult> {
+  const { CLINICS, FU_METHODS, FU_RESULTS, FU_TARGET, HT_CLINIC, HT_DRUGS, HT_ICD, RISK_LABS, RPST_UNITS, SITE, hospcode } = sc();
   const P = parseParams(query);
   const { grace, wantEarly, wantLate, wantNo, start, end } = P;
   const fy = P.fy;
@@ -303,10 +309,10 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   const fuRecs = new Map<string, Row[]>();
   if (fuSt.ready && hns.length) {
     for (const part of chunk(hns, 1000)) {
-      for (const r of await q(fu, `SELECT hn, COUNT(*) AS c FROM ${T.followup} WHERE fy = ? AND hn IN (?) GROUP BY hn`, [fy, part]))
+      for (const r of await q(fu, `SELECT hn, COUNT(*) AS c FROM ${T.followup} WHERE hospcode = ? AND fy = ? AND hn IN (?) GROUP BY hn`, [hospcode, fy, part]))
         fuCnt.set(String(r.hn), Number(r.c));
       for (const r of await q(fu, `SELECT hn, followup_date, method, result, new_appt_date, staff, note
-            FROM ${T.followup} WHERE fy = ? AND hn IN (?)`, [fy, part])) {
+            FROM ${T.followup} WHERE hospcode = ? AND fy = ? AND hn IN (?)`, [hospcode, fy, part])) {
         const k = String(r.hn);
         const a = fuRecs.get(k); if (a) a.push(r); else fuRecs.set(k, [r]);
       }
@@ -378,7 +384,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   };
   const geo = new Map<string, [number, number]>();
   if (fuSt.ready) {
-    try { for (const r of await q(fu, `SELECT code, lat, lng FROM ${T.geo}`)) geo.set(String(r.code), [Number(r.lat), Number(r.lng)]); }
+    try { for (const r of await q(fu, `SELECT code, lat, lng FROM ${T.geo} WHERE hospcode = ?`, [hospcode])) geo.set(String(r.code), [Number(r.lat), Number(r.lng)]); }
     catch { /* ผู้ใช้ปักหมุดใหม่ได้ */ }
   }
   const rpstMeta = {

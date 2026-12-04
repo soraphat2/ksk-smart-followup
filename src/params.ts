@@ -1,5 +1,5 @@
 /* อ่านและตรวจสอบพารามิเตอร์จาก URL (เทียบเท่าส่วน "พารามิเตอร์" ใน PHP เดิม) */
-import { DEFAULT_GRACE } from './config';
+import { sc } from './config';
 import { arr, dayDiff, str, toInt, validDate } from './util';
 
 export interface Params {
@@ -27,6 +27,7 @@ export function fiscalYearOf(d: Date): number {
 }
 
 export function parseParams(qy: Record<string, unknown>): Params {
+  const { DEFAULT_GRACE } = sc();
   const CURRENT_FY = fiscalYearOf(new Date());
 
   let fy = qy.fy === undefined ? CURRENT_FY : toInt(qy.fy);

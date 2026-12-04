@@ -12,7 +12,7 @@
  *  - ไม่อ่าน/ไม่เก็บ result.auth_key
  *  - bms_url ต้องเป็น https และอยู่ในโดเมนที่อนุญาต (bms.urlSuffixes) + hospital_code ต้องตรงกับที่ตั้งไว้
  */
-import { bmsCfg, BmsConf } from './config';
+import { allowedHospitals, bmsCfg, BmsConf } from './config';
 
 export type Dialect = 'mysql' | 'pg';
 export interface BmsSession {
@@ -180,8 +180,11 @@ export async function detectDialect(s: Pick<BmsSession, 'url' | 'token'>, conf: 
 /** PasteJSON + ตรวจ dialect + ตรวจรหัสโรงพยาบาล */
 export async function openSession(sessionId: string, conf: BmsConf = bmsCfg): Promise<BmsSession> {
   const base = await pasteJson(sessionId, conf);
-  if (conf.hospitalCode && base.hospcode !== conf.hospitalCode)
-    throw new BmsError(`session นี้เป็นของสถานพยาบาลรหัส ${base.hospcode || '-'} ไม่ใช่ ${conf.hospitalCode}`, 403);
+  // รหัสสถานพยาบาลใช้แยกข้อมูลของแต่ละโรงพยาบาล → ต้องมีและถูกรูปแบบเสมอ
+  if (!/^\d{5}$/.test(base.hospcode)) throw new BmsError('session ของ HOSxP ไม่มีรหัสสถานพยาบาล 5 หลัก', 403);
+  const allow = allowedHospitals(conf.hospitalCode);
+  if (allow !== 'any' && !(allow ?? []).includes(base.hospcode))
+    throw new BmsError(`สถานพยาบาลรหัส ${base.hospcode} ยังไม่ได้รับสิทธิ์ใช้ระบบนี้`, 403);
   const d = await detectDialect(base, conf);
   return { ...base, ...d };
 }

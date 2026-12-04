@@ -16,7 +16,7 @@ repo มี `Dockerfile` พร้อมใช้: build TypeScript แล้ว
 
 ```ini
 HOS_SOURCE=bms
-BMS_HOSPITAL_CODE=12345            # รหัสสถานพยาบาล 5 หลัก
+BMS_HOSPITAL_CODE=*                 # * = ทุกโรงพยาบาล (ดู docs/BMS-API.md หัวข้อ "ลิงก์เดียวใช้ได้หลายโรงพยาบาล")
 AUTH_MODE=bms,local
 SESSION_SECRET=<สุ่มยาว 64 ตัวขึ้นไป>
 COOKIE_SECURE=1                     # เปิดผ่าน https

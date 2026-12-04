@@ -10,3 +10,4 @@ dist/
 config/settings.json
 config/site.json
 config/SETUP_CODE.txt
+*.zip

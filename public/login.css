@@ -151,3 +151,13 @@ body {
   .pulse-deco { display:none; } .foot { position:static; text-align:center; color:var(--g-900); padding:0 0 18px; position:relative; z-index:3; }
 }
 @media (prefers-reduced-motion:reduce) { .robot { animation:none; } }
+
+/* ===== เข้าจาก HOSxP (BMS Session API) ===== */
+.bms-box { background:#eefaf2; border:1.5px solid #bfe8cf; border-radius:16px; padding:14px 16px; margin:4px 0 6px; text-align:left; }
+.bms-head { font-weight:600; color:#0f7a3d; display:flex; gap:8px; align-items:center; font-size:1.02rem; }
+.bms-box p { margin:6px 0 4px; font-size:.88rem; color:#35584a; line-height:1.55; }
+.bms-paste summary { cursor:pointer; font-size:.85rem; color:#1f9d55; margin-top:4px; }
+.bms-paste[open] summary { margin-bottom:10px; }
+.bms-form .field { margin-bottom:10px; }
+.btn-bms { margin-top:0; }
+.btn-login.btn-alt { background:#fff; color:#0f7a3d; border:2px solid #1f9d55; box-shadow:none; }

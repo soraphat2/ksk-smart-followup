@@ -12,9 +12,11 @@ import rateLimit from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
 import { Pool } from 'mysql2/promise';
 import {
-  CLINIC_PALETTE, CONFIG_DIR, DbConf, DEFAULT_LABS, defaultSettings, defaultSite, newSecret, saveConfig, Settings, Site, validateSettings,
+  setupBmsConf, CLINIC_PALETTE, CONFIG_DIR, DbConf, DEFAULT_LABS, defaultSettings, defaultSite, newSecret, saveConfig, Settings, Site, validateSettings,
 } from './config';
-import { checkFuTables, createFuTables, FU_TABLE_DDL, makePool, tableNames } from './db';
+import { checkFuTables, createFuTables, FU_TABLE_DDL, makePool, q as mq, tableNames } from './db';
+import { BmsError, BmsExpired, BmsSession, openSession, validSessionId } from './bms';
+import { bmsSrc, HosSrc } from './hossrc';
 import { errMsg } from './util';
 
 export const SETUP_CODE_FILE = path.join(CONFIG_DIR, 'SETUP_CODE.txt');
@@ -53,8 +55,39 @@ async function withPool<T>(c: DbConf, kind: 'utf8' | 'tis620', fn: (p: Pool) => 
   const p = makePool(c, kind, 1);
   try { return await fn(p); } finally { await p.end().catch(() => undefined); }
 }
+/* ---------- แหล่งข้อมูล HOSxP ตามที่เลือกในหน้าติดตั้ง ---------- */
+const sessCache = new Map<string, { at: number; s: BmsSession }>();   // ไม่ต้องเรียก PasteJSON ซ้ำทุกครั้งที่ค้นยา
+async function setupSession(sid: unknown): Promise<BmsSession> {
+  const id = s(sid, 200);
+  if (!validSessionId(id)) throw new Bad('กรุณาวาง bms-session-id ที่ได้จาก HOSxP');
+  const hit = sessCache.get(id);
+  if (hit && Date.now() - hit.at < 10 * 60000 && Date.now() < hit.s.exp) return hit.s;
+  const conf = { ...setupBmsConf(), hospitalCode: '' };   // หน้าติดตั้ง: อ่านรหัส รพ. จาก session
+  const sess = await openSession(id, conf);
+  sessCache.clear();
+  sessCache.set(id, { at: Date.now(), s: sess });
+  return sess;
+}
+async function withSrc<T>(o: any, fn: (src: HosSrc, info: { version: string; seenAs: string; charset: string; hospcode?: string; dialect: string }) => Promise<T>): Promise<T> {
+  if (o?.source === 'bms') {
+    const sess = await setupSession(o.sid);
+    return fn(bmsSrc(sess), { version: sess.version, dialect: sess.dialect, charset: '',
+      seenAs: `${sess.name}${sess.position ? ' (' + sess.position + ')' : ''}`, hospcode: sess.hospcode });
+  }
+  const c = dbConf(o, 'hos');
+  const pu = makePool(c, 'utf8', 1), pt = makePool(c, 'tis620', 1);
+  try {
+    const [[info]] = await pu.query('SELECT VERSION() AS v, @@character_set_server AS cs, USER() AS u') as any;
+    const src: HosSrc = { kind: 'mysql', dialect: 'mysql', q: (sql, params = [], tis = false) => mq(tis ? pt : pu, sql, params) };
+    return await fn(src, { version: String(info.v), seenAs: String(info.u), charset: String(info.cs), dialect: 'mysql' });
+  } finally {
+    await Promise.all([pu.end().catch(() => undefined), pt.end().catch(() => undefined)]);
+  }
+}
+
 /** แปลข้อความ error ของ MySQL ให้ผู้ดูแลเข้าใจ */
 function explain(e: any): string {
+  if (e instanceof BmsExpired || e instanceof BmsError) return e.message;
   const code = e?.code ?? '';
   const m = errMsg(e);
   if (code === 'ECONNREFUSED') return `ต่อไม่ได้: ไม่มี MySQL รอที่ host/พอร์ตนี้ (${m})`;
@@ -101,38 +134,31 @@ export function setupRouter(onDone: () => Promise<void>): Router {
   r.use('/setup/api', limiter, guard);
 
   /* ---------- ทดสอบ HOSxP ---------- */
-  r.post('/setup/api/test-hosxp', wrap(async req => {
-    const c = dbConf(req.body, 'hos');
-    const base = await withPool(c, 'utf8', async p => {
-      const [[info]] = await p.query('SELECT VERSION() AS v, @@character_set_server AS cs, USER() AS u') as any;
-      const tables = [];
-      for (const [t, required, use] of HOSXP_TABLES) {
-        try { await p.query(`SELECT 1 FROM \`${t}\` LIMIT 1`); tables.push({ t, required, use, ok: true }); }
-        catch (e) { tables.push({ t, required, use, ok: false, error: explain(e) }); }
-      }
-      return { version: info.v, charset: info.cs, seenAs: info.u, tables };
-    });
-    const extra = await withPool(c, 'tis620', async p => {
-      const out: any = { clinics: [], labItems: [], hospital: null };
-      try { out.clinics = (await p.query('SELECT clinic, name FROM clinic ORDER BY clinic') as any)[0].map((x: any) => [String(x.clinic), String(x.name ?? '').trim()]); } catch { /* */ }
-      try { out.labItems = (await p.query('SELECT lab_items_code, lab_items_name FROM lab_items ORDER BY lab_items_name LIMIT 5000') as any)[0].map((x: any) => [String(x.lab_items_code), String(x.lab_items_name ?? '').trim()]); } catch { /* */ }
-      try { const [[h]] = await p.query('SELECT hospitalname, hospitalcode FROM opdconfig LIMIT 1') as any; if (h) out.hospital = { name: String(h.hospitalname ?? '').trim(), code: String(h.hospitalcode ?? '').trim() }; } catch { /* */ }
-      return out;
-    });
-    const missing = base.tables.filter(t => t.required && !t.ok);
-    return { ok: missing.length === 0, ...base, ...extra, missing: missing.map(t => t.t) };
-  }));
+  r.post('/setup/api/test-hosxp', wrap(async req => withSrc(req.body, async (src, info) => {
+    const tables = [];
+    for (const [t, required, use] of HOSXP_TABLES) {
+      if (t === 'opduser' && src.kind === 'bms') continue;   // โหมด BMS ไม่ใช้ opduser (login ผ่าน session ของ HOSxP)
+      try { await src.q(`SELECT 1 AS x FROM ${t} LIMIT 1`); tables.push({ t, required, use, ok: true }); }
+      catch (e) { if (e instanceof BmsExpired) throw e; tables.push({ t, required, use, ok: false, error: explain(e) }); }
+    }
+    const out: any = { clinics: [], labItems: [], hospital: null };
+    try { out.clinics = (await src.q('SELECT clinic, name FROM clinic ORDER BY clinic', [], true)).map(x => [String(x.clinic), String(x.name ?? '').trim()]); } catch { /* */ }
+    try { out.labItems = (await src.q('SELECT lab_items_code, lab_items_name FROM lab_items ORDER BY lab_items_name LIMIT 5000', [], true)).map(x => [String(x.lab_items_code), String(x.lab_items_name ?? '').trim()]); } catch { /* */ }
+    try { const h = (await src.q('SELECT hospitalname, hospitalcode FROM opdconfig LIMIT 1', [], true))[0]; if (h) out.hospital = { name: String(h.hospitalname ?? '').trim(), code: String(h.hospitalcode ?? '').trim() }; } catch { /* */ }
+    if (info.hospcode && !out.hospital?.code) out.hospital = { name: out.hospital?.name ?? '', code: info.hospcode };
+    const missing = tables.filter(t => t.required && !t.ok);
+    return { ok: missing.length === 0, source: src.kind, ...info, tables, ...out, missing: missing.map(t => t.t) };
+  })));
 
   r.post('/setup/api/search-drugs', wrap(async req => {
-    const c = dbConf(req.body?.hosxp, 'hos');
     const kw = s(req.body?.q, 50);
     if (kw.length < 2) return { items: [] };
-    return withPool(c, 'tis620', async p => {
-      let rows: any[];
-      try { [rows] = await p.query('SELECT icode, name, strength FROM drugitems WHERE name LIKE ? OR icode = ? ORDER BY name LIMIT 30', [`%${kw}%`, kw]) as any; }
+    return withSrc(req.body?.hosxp, async src => {
+      let rows;
+      try { rows = await src.q('SELECT icode, name, strength FROM drugitems WHERE name LIKE ? OR icode = ? ORDER BY name LIMIT 30', [`%${kw}%`, kw], true); }
       catch (e: any) {   // HOSxP บางรุ่นไม่มีคอลัมน์ strength
-        if (e?.errno !== 1054) throw e;
-        [rows] = await p.query('SELECT icode, name FROM drugitems WHERE name LIKE ? OR icode = ? ORDER BY name LIMIT 30', [`%${kw}%`, kw]) as any;
+        if (e instanceof BmsExpired || (src.kind === 'mysql' && e?.errno !== 1054)) throw e;
+        rows = await src.q('SELECT icode, name FROM drugitems WHERE name LIKE ? OR icode = ? ORDER BY name LIMIT 30', [`%${kw}%`, kw], true);
       }
       return { items: rows.map((x: any) => ({ icode: String(x.icode), name: `${String(x.name ?? '').trim()} ${String(x.strength ?? '').trim()}`.trim() })) };
     });
@@ -171,14 +197,23 @@ export function setupRouter(onDone: () => Promise<void>): Router {
     const settings: Settings = defaultSettings();
     settings.server.sessionSecret = newSecret();
     settings.server.port = n(b.server?.port, Number(process.env.PORT) || 3000);
-    settings.hosxp = dbConf(b.hosxp, 'hos');
+    let bmsSess: BmsSession | null = null;
+    if (b.hosxp?.source === 'bms') {
+      bmsSess = await setupSession(b.hosxp.sid);
+      if (!/^\d{5}$/.test(bmsSess.hospcode)) throw new Bad('session ของ HOSxP ไม่มีรหัสสถานพยาบาล 5 หลัก');
+      settings.hosxp = { ...settings.hosxp, source: 'bms' };
+      settings.bms = { ...setupBmsConf(), hospitalCode: bmsSess.hospcode };
+    } else {
+      settings.hosxp = { ...dbConf(b.hosxp, 'hos'), source: 'mysql' };
+    }
     settings.followup = { ...dbConf(b.followup, 'ksk_followup'), tablePrefix: prefixOf(b.followup?.prefix), autoCreate: b.followup?.autoCreate !== false };
-    const modes = (Array.isArray(b.auth?.modes) ? b.auth.modes : []).filter((m: unknown) => m === 'hosxp' || m === 'local');
-    settings.auth.modes = modes.length ? modes : ['local'];
+    const modes = (Array.isArray(b.auth?.modes) ? b.auth.modes : []).filter((m: unknown) => (m === 'hosxp' && !bmsSess) || m === 'local');
+    settings.auth.modes = bmsSess ? ['bms', ...modes] : modes.length ? modes : ['local'];
     if (!settings.auth.modes.includes('local')) settings.auth.modes.push('local');   // เก็บบัญชีสำรองไว้เสมอ (ใช้ตอน HOSxP ล่ม)
     const csv = (v: unknown) => s(v, 2000).split(',').map(x => x.trim()).filter(Boolean);
     settings.auth.allowUsers = csv(b.auth?.allowUsers);
     settings.auth.allowGroups = csv(b.auth?.allowGroups);
+    if (bmsSess) settings.bms.allowPositions = csv(b.auth?.allowPositions);
     const err = validateSettings(settings);
     if (err.length) throw new Bad(err.join(' · '));
 
@@ -210,7 +245,8 @@ export function setupRouter(onDone: () => Promise<void>): Router {
     if (ap.length < 10) throw new Bad('รหัสผ่านผู้ดูแลต้องยาวอย่างน้อย 10 ตัว');
 
     // ตรวจการเชื่อมต่อจริงอีกครั้ง แล้วเตรียมตาราง + บัญชีผู้ดูแล
-    await withPool(settings.hosxp, 'utf8', p => p.query('SELECT 1 FROM oapp LIMIT 1'));
+    if (bmsSess) await bmsSrc(bmsSess).q('SELECT 1 AS x FROM oapp LIMIT 1');
+    else await withPool(settings.hosxp, 'utf8', p => p.query('SELECT 1 FROM oapp LIMIT 1'));
     await withPool(settings.followup, 'utf8', async p => {
       if (settings.followup.autoCreate) {
         const res = await createFuTables(p, settings.followup.tablePrefix);
@@ -228,6 +264,7 @@ export function setupRouter(onDone: () => Promise<void>): Router {
 
     saveConfig(settings, site);
     try { fs.unlinkSync(SETUP_CODE_FILE); } catch { /* */ }
+    sessCache.clear();
     setupCode = '';
     await onDone();
     return { ok: true, portChanged: settings.server.port !== (Number(process.env.PORT) || 3000) };

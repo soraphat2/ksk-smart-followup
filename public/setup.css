@@ -42,3 +42,4 @@ body { font-family:'Prompt', sans-serif; background:linear-gradient(170deg, #e7f
 .btn-outline-success { color:var(--g-700); border-color:var(--g-600); }
 .btn-outline-success:hover { background:var(--g-600); border-color:var(--g-600); }
 .kv-sum th { width:34%; background:#f6fcf8; font-weight:500; }
+.su-mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size:.9rem; }

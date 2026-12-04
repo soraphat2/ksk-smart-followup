@@ -8,21 +8,22 @@ import {
   CLINICS, ClinicMeta, FU_METHODS, FU_RESULTS, FU_TARGET, HT_CLINIC, HT_DRUGS, HT_ICD, LIST_LIMIT, OTHER_PALETTE, RISK_LABS, RISK_MONTHS,
   RISK_OPS, RISK_VITALS, ROOT, RPST_UNITS, SITE, TH_FULL, TH_MON,
 } from './config';
-import { ensureFu, fu, hos, hosTis, q, Row, T } from './db';
+import { ensureFu, fu, q, Row, T } from './db';
+import { HosSrc, showList } from './hossrc';
 import { parseParams } from './params';
-import { Addr, ApptRow, ApptStatus, apptStatus, isMiss, mooNum, rpstOf } from './appt';
+import { Addr, APPT_SQL, ApptRow, ApptStatus, apptStatus, isMiss, matchVisits, mooNum, rpstOf, toAppt, VISIT_SQL, visitMap } from './appt';
 import {
-  addDays, addYears, arr, buildQs, chunk, cmpTuple, csvLine, errMsg, nf, pad2, rkFmt, safeJson, str, thDate, todayYmd,
+  addMonths, addYears, arr, buildQs, chunk, cmpTuple, csvLine, errMsg, nf, pad2, rkFmt, safeJson, str, thDate, todayYmd,
 } from './util';
 
 /* ---------- แคชรายการที่เปลี่ยนไม่บ่อย (10 นาที) ---------- */
 const TTL = 10 * 60 * 1000;
 let clinicCache: { at: number; list: Array<[string, string]> } | null = null;
-async function otherClinicList(): Promise<Array<[string, string]>> {
+async function otherClinicList(src: HosSrc): Promise<Array<[string, string]>> {
   if (clinicCache && Date.now() - clinicCache.at < TTL) return clinicCache.list;
   const m = new Map<string, string>();
   try {
-    for (const r of await q(hosTis, 'SELECT clinic, name FROM clinic ORDER BY clinic')) {
+    for (const r of await src.q('SELECT clinic, name FROM clinic ORDER BY clinic', [], true)) {
       const code = String(r.clinic ?? '');
       if (code === '') continue;
       const nm = String(r.name ?? '').trim();
@@ -33,11 +34,11 @@ async function otherClinicList(): Promise<Array<[string, string]>> {
   return clinicCache.list;
 }
 let labCache: { at: number; list: Array<[string, string]> } | null = null;
-async function labItemList(): Promise<Array<[string, string]>> {
+async function labItemList(src: HosSrc): Promise<Array<[string, string]>> {
   if (labCache && Date.now() - labCache.at < TTL) return labCache.list;
   let list: Array<[string, string]> = [];
   try {
-    list = (await q(hosTis, 'SELECT lab_items_code, lab_items_name FROM lab_items ORDER BY lab_items_name LIMIT 4000'))
+    list = (await src.q('SELECT lab_items_code, lab_items_name FROM lab_items ORDER BY lab_items_name LIMIT 4000', [], true))
       .map(r => [String(r.lab_items_code), String(r.lab_items_name ?? '')]);
   } catch (e) { console.error('[lab_items]', errMsg(e)); }
   labCache = { at: Date.now(), list };
@@ -74,7 +75,7 @@ export type ReportResult =
   | { kind: 'html'; vm: Record<string, unknown> }
   | { kind: 'csv'; filename: string; body: string; action: string };
 
-export async function buildReport(query: Record<string, unknown>, user: { username: string; name: string }, csrf: string): Promise<ReportResult> {
+export async function buildReport(src: HosSrc, query: Record<string, unknown>, user: { username: string; name: string }, csrf: string): Promise<ReportResult> {
   const P = parseParams(query);
   const { grace, wantEarly, wantLate, wantNo, start, end } = P;
   const fy = P.fy;
@@ -84,7 +85,7 @@ export async function buildReport(query: Record<string, unknown>, user: { userna
 
   /* ---------- รายการคลินิก ---------- */
   const CLN = new Map<string, ClinicMeta>(CLINICS);
-  const otherClinics = (await otherClinicList()).filter(([code]) => !CLINICS.has(code));
+  const otherClinics = (await otherClinicList(src)).filter(([code]) => !CLINICS.has(code));
   otherClinics.forEach(([code, nm], i) => CLN.set(code, [nm.slice(0, 12), nm, 'badge-other', OTHER_PALETTE[i % OTHER_PALETTE.length]]));
   const sel = new Set(P.clinSel);
   let clinics = [...CLN.keys()].filter(c => sel.has(c));
@@ -94,7 +95,7 @@ export async function buildReport(query: Record<string, unknown>, user: { userna
   const clinicName = new Map<string, string>();
   for (const [c, m] of CLN) clinicName.set(c, m[1]);
   try {
-    for (const r of await q(hosTis, 'SELECT clinic, name FROM clinic WHERE clinic IN (?)', [clinics]))
+    for (const r of await src.q('SELECT clinic, name FROM clinic WHERE clinic IN (?)', [clinics], true))
       clinicName.set(String(r.clinic), String(r.name ?? ''));
   } catch { /* ใช้ชื่อ default */ }
 
@@ -102,44 +103,15 @@ export async function buildReport(query: Record<string, unknown>, user: { userna
 
   /* ---------- SQL หลัก: นัดทั้งหมด + visit ของคลินิก (สแกนครั้งเดียว แล้วจับคู่ในโค้ด) ---------- */
   const visFrom = addYears(start, -1);
-  const SQL_APPT = `SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
-FROM oapp a
-WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ?
-GROUP BY a.hn, a.clinic, a.nextdate`;
-  const SQL_VISIT = `SELECT DISTINCT o.hn, cv.clinic, o.vstdate
-FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
-WHERE o.vstdate BETWEEN ? AND CURDATE() AND cv.clinic IN (?)`;
-  const inShow = hos.escape(clinics);
-  const SQL_BASE = `-- (1) นัด\n${SQL_APPT.replace('IN (?)', `IN (${inShow})`).replace('BETWEEN ? AND ?', ':start AND :end')};\n\n`
-    + `-- (2) การมารับบริการของคลินิก\n${SQL_VISIT.replace('BETWEEN ?', 'BETWEEN :visFrom').replace('IN (?)', `IN (${inShow})`)};`;
+  const inShow = showList(clinics);
+  const SQL_BASE = `-- (1) นัด\n${APPT_SQL().replace('IN (?)', `IN (${inShow})`).replace('BETWEEN ? AND ?', 'BETWEEN :start AND :end')};\n\n`
+    + `-- (2) การมารับบริการของคลินิก\n${VISIT_SQL().replace('BETWEEN ? AND ?', 'BETWEEN :visFrom AND :today').replace('IN (?)', `IN (${inShow})`)};`;
 
-  let rows: ApptRow[] = (await q(hos, SQL_APPT, [clinics, start, end])).map(r => ({
-    clinic: String(r.clinic), hn: String(r.hn), nextdate: String(r.nextdate), appdate: String(r.appdate),
-    v_on: null, v_early: null, v_late: null,
-  }));
+  let rows: ApptRow[] = (await src.q(APPT_SQL(), [clinics, start, end])).map(toAppt);
   TM.push(['นัด', Date.now()]);
-  const clVis = new Map<string, string[]>();   // "clinic|hn" => [vstdate เรียงน้อยไปมาก]
-  if (rows.length) {
-    const [vr] = await hos.query({ sql: SQL_VISIT, rowsAsArray: true }, [visFrom, clinics]);
-    for (const r of vr as unknown[][]) {
-      const k = `${r[1]}|${r[0]}`;
-      let a = clVis.get(k);
-      if (!a) { a = []; clVis.set(k, a); }
-      a.push(String(r[2]));
-    }
-    for (const a of clVis.values()) a.sort();
-  }
+  const clVis = rows.length ? visitMap(await src.q(VISIT_SQL(), [visFrom, today, clinics])) : new Map<string, string[]>();
   TM.push(['visit คลินิก', Date.now()]);
-
-  for (const r of rows) {
-    const lo = addDays(r.nextdate, -grace), hi = addDays(r.nextdate, grace);
-    for (const d of clVis.get(`${r.clinic}|${r.hn}`) ?? []) {
-      if (d <= r.appdate) continue;
-      if (d < lo) r.v_early = d;                          // ครั้งล่าสุดก่อนช่วงตรงนัด
-      else if (d <= hi) { if (!r.v_on) r.v_on = d; }
-      else { r.v_late = d; break; }                       // ครั้งแรกหลังช่วงตรงนัด
-    }
-  }
+  matchVisits(rows, clVis, grace);
   TM.push(['จับคู่', Date.now()]);
 
   /* ---------- กรองกลุ่มเสี่ยง (ค่า LAB / สัญญาณชีพล่าสุด) ---------- */
@@ -191,30 +163,31 @@ WHERE o.vstdate BETWEEN ? AND CURDATE() AND cv.clinic IN (?)`;
       const put = (hn: string, k: string, v: [number, string]) => {
         let m = latest.get(hn); if (!m) { m = new Map(); latest.set(hn, m); } m.set(k, v);
       };
+      const riskFrom = addMonths(today, -RISK_MONTHS);
       for (const part of chunk(allHn, 400)) {
         if (codes.length) {
-          const lr = await q(hos, `SELECT lh.hn, lh.order_date AS dt, lo.lab_items_code AS cd, lo.lab_order_result AS res
+          const lr = await src.q(`SELECT lh.hn, lh.order_date AS dt, lo.lab_items_code AS cd, lo.lab_order_result AS res
               FROM lab_head lh JOIN lab_order lo ON lo.lab_order_number = lh.lab_order_number
               WHERE lh.hn IN (?) AND lo.lab_items_code IN (?)
                 AND lo.lab_order_result IS NOT NULL AND lo.lab_order_result <> ''
-                AND lh.order_date >= DATE_SUB(CURDATE(), INTERVAL ${RISK_MONTHS} MONTH)
-              ORDER BY lh.order_date, lh.lab_order_number`, [part, codes]);
+                AND lh.order_date >= ?
+              ORDER BY lh.order_date, lh.lab_order_number`, [part, codes, riskFrom]);
           for (const r of lr) {
             const m = /-?\d+(?:\.\d+)?/.exec(String(r.res ?? ''));
-            if (m) put(String(r.hn), 'L:' + r.cd, [parseFloat(m[0]), String(r.dt)]);
+            if (m) put(String(r.hn), 'L:' + r.cd, [parseFloat(m[0]), String(r.dt).slice(0, 10)]);
           }
         }
         if (vf.length) {
           // vf มาจาก RISK_VITALS เท่านั้น จึงต่อเป็นชื่อคอลัมน์ได้อย่างปลอดภัย
           const selCols = vf.map(f => 's.' + f).join(', ');
-          const vr = await q(hos, `SELECT o.hn, o.vstdate AS dt, ${selCols}
+          const vr = await src.q(`SELECT o.hn, o.vstdate AS dt, ${selCols}
               FROM ovst o JOIN opdscreen s ON s.vn = o.vn
-              WHERE o.hn IN (?) AND o.vstdate >= DATE_SUB(CURDATE(), INTERVAL ${RISK_MONTHS} MONTH)
-              ORDER BY o.vstdate, o.vsttime`, [part]);
+              WHERE o.hn IN (?) AND o.vstdate >= ?
+              ORDER BY o.vstdate, o.vsttime`, [part, riskFrom]);
           for (const r of vr) for (const f of vf) {
             const v = r[f];
             if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) continue;
-            put(String(r.hn), 'V:' + f, [Number(v), String(r.dt)]);
+            put(String(r.hn), 'V:' + f, [Number(v), String(r.dt).slice(0, 10)]);
           }
         }
       }
@@ -292,9 +265,9 @@ WHERE o.vstdate BETWEEN ? AND CURDATE() AND cv.clinic IN (?)`;
   /* ---------- ชื่อ / ที่อยู่ / เบอร์ (เฉพาะคนที่ขาดนัด) ---------- */
   const names = new Map<string, string>(), addr = new Map<string, Row>(), phone = new Map<string, string>();
   for (const part of chunk(hns, 1000)) {
-    const pr = await q(hosTis, `SELECT hn, pname, fname, lname, chwpart, amppart, tmbpart, moopart,
+    const pr = await src.q(`SELECT hn, pname, fname, lname, chwpart, amppart, tmbpart, moopart,
                                        mobile_phone_number, hometel, informtel
-                                FROM patient WHERE hn IN (?)`, [part]);
+                                FROM patient WHERE hn IN (?)`, [part], true);
     for (const r of pr) {
       const hn = String(r.hn);
       names.set(hn, `${r.pname ?? ''}${r.fname ?? ''} ${r.lname ?? ''}`.trim());
@@ -313,8 +286,8 @@ WHERE o.vstdate BETWEEN ? AND CURDATE() AND cv.clinic IN (?)`;
   const lastAny = new Map<string, string>();
   try {
     for (const part of chunk(hns, 1000)) {
-      for (const r of await q(hos, 'SELECT hn, MAX(vstdate) AS d FROM ovst WHERE hn IN (?) AND vstdate >= ? GROUP BY hn', [part, visFrom]))
-        lastAny.set(String(r.hn), String(r.d));
+      for (const r of await src.q('SELECT hn, MAX(vstdate) AS d FROM ovst WHERE hn IN (?) AND vstdate >= ? GROUP BY hn', [part, visFrom]))
+        lastAny.set(String(r.hn), String(r.d).slice(0, 10));
     }
   } catch (e) { console.error('[lastAny]', errMsg(e)); }
   TM.push(['มาล่าสุด', Date.now()]);
@@ -323,7 +296,7 @@ WHERE o.vstdate BETWEEN ? AND CURDATE() AND cv.clinic IN (?)`;
     p.lv_cln = vv.length ? vv[vv.length - 1] : null;
     p.lv_any = lastAny.get(p.hn) ?? null;
   }
-  patients.sort((a, b) => cmpTuple([b.n_miss, a.hn], [a.n_miss, b.hn]));
+  patients.sort((a, b) => cmpTuple([b.n_miss, a.hn, a.clinic], [a.n_miss, b.hn, b.clinic]));   // เรียงแน่นอน ไม่ขึ้นกับลำดับแถวจากฐาน
 
   /* ---------- การติดตาม ---------- */
   const fuCnt = new Map<string, number>();
@@ -421,9 +394,9 @@ WHERE o.vstdate BETWEEN ? AND CURDATE() AND cv.clinic IN (?)`;
   /* ---------- ป้ายความเสี่ยงรายคน ---------- */
   if (riskActive) {
     for (const p of patients) p.risk = riskHits.get(p.hn) ?? [];
-    patients.sort((x, y) => cmpTuple([-(x.risk!.length), x.fu, -x.n_miss, x.hn], [-(y.risk!.length), y.fu, -y.n_miss, y.hn]));
+    patients.sort((x, y) => cmpTuple([-(x.risk!.length), x.fu, -x.n_miss, x.hn, x.clinic], [-(y.risk!.length), y.fu, -y.n_miss, y.hn, y.clinic]));
   }
-  const labList = await labItemList();
+  const labList = await labItemList(src);
   const riskJs = {
     labs: Object.entries(RISK_LABS).map(([k, v]) => [k, v[0], v[1]]),
     vitals: Object.entries(RISK_VITALS).map(([k, v]) => [k, v[0], v[1]]),

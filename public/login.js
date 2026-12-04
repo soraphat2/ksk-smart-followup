@@ -1,7 +1,11 @@
 /* หน้าเข้าสู่ระบบ: แสดง/ซ่อนรหัสผ่าน + กันกดปุ่มซ้ำ */
 (() => {
   'use strict';
+  document.querySelectorAll('.bms-form').forEach(f => f.addEventListener('submit', () => {
+    const b = f.querySelector('button'); b.disabled = true; b.innerHTML = '<i class="bi bi-hourglass-split"></i> กำลังตรวจสอบกับ HOSxP...';
+  }));
   const pw = document.getElementById('pw'), tg = document.getElementById('pwToggle');
+  if (!pw) return;
   tg.addEventListener('click', () => {
     const show = pw.type === 'password';
     pw.type = show ? 'text' : 'password';

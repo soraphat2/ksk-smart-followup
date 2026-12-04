@@ -52,7 +52,19 @@ $('codeBtn').addEventListener('click', checkCode);
 $('code').addEventListener('keydown', e => { if (e.key === 'Enter') checkCode(); });
 
 /* ---------- 2. HOSxP ---------- */
-const hxConf = () => ({ host: v('hx_host'), port: v('hx_port'), database: v('hx_db'), user: v('hx_user'), password: $('hx_pass').value });
+const hxSrc = () => document.querySelector('[name=hxsrc]:checked').value;
+const hxConf = () => hxSrc() === 'bms' ? { source: 'bms', sid: v('hx_sid') }
+  : { source: 'mysql', host: v('hx_host'), port: v('hx_port'), database: v('hx_db'), user: v('hx_user'), password: $('hx_pass').value };
+document.querySelectorAll('[name=hxsrc]').forEach(r => r.addEventListener('change', () => {
+  const bms = hxSrc() === 'bms';
+  $('hxBms').hidden = !bms; $('hxMysql').hidden = bms; $('hxSqlBtn').hidden = bms; $('hxSql').classList.remove('show');
+  $('auBms').hidden = !bms; $('auPw').hidden = bms;
+  $('adNote').innerHTML = bms ? 'ใช้เข้าระบบดูแล/ตั้งค่าเมื่อไม่ได้เปิดจาก HOSxP · การอ่านข้อมูลผู้ป่วยต้องเปิดจาก HOSxP (หรือตั้ง MySQL สำรองใน <code>config/settings.json</code>)'
+    : 'ใช้เข้าระบบได้แม้ HOSxP ติดต่อไม่ได้ · เพิ่มบัญชีภายหลังด้วย <code>npm run add-user</code>';
+  $('hxResult').innerHTML = ''; S.hx = null; nextBtn(2).disabled = true;
+  (bms ? $('hx_sid') : $('hx_host')).focus();
+}));
+$('hx_sid').addEventListener('input', () => { nextBtn(2).disabled = true; });
 const HX_TABLES = ['oapp', 'ovst', 'clinic', 'clinic_visit', 'patient', 'patient_line_token', 'patient_relation_address', 'thaiaddress',
   'opdscreen', 'ovstdiag', 'opitemrece', 'drugitems', 'lab_head', 'lab_order', 'lab_items'];
 function hxSql() {
@@ -76,15 +88,19 @@ $('hxTest').addEventListener('click', () => busy($('hxTest'), async () => {
     const rows = d.tables.map(t => `<tr><td><code>${esc(t.t)}</code></td><td>${esc(t.use)}</td>
       <td>${t.ok ? '<span class="text-success"><i class="bi bi-check-circle-fill"></i> อ่านได้</span>'
                  : `<span class="${t.required ? 'text-danger' : 'text-warning'}"><i class="bi bi-${t.required ? 'x-circle-fill' : 'exclamation-triangle-fill'}"></i> ${t.required ? 'จำเป็น' : 'ไม่บังคับ'}</span> <span class="small text-muted">${esc(t.error || '')}</span>`}</td></tr>`).join('');
-    out.innerHTML = (d.ok ? alertBox('success', `<i class="bi bi-check-circle-fill"></i> เชื่อมต่อสำเร็จ · MySQL/MariaDB ${esc(d.version)} · server เห็นเครื่องนี้เป็น <code>${esc(d.seenAs)}</code>`)
-        : alertBox('danger', `<i class="bi bi-x-circle-fill"></i> เชื่อมต่อได้ แต่อ่านตารางที่จำเป็นไม่ได้: ${d.missing.map(esc).join(', ')} — ให้สิทธิ์ SELECT เพิ่ม`))
+    const okMsg = d.source === 'bms'
+      ? `<i class="bi bi-check-circle-fill"></i> เชื่อมต่อ BMS API สำเร็จ · ฐาน ${d.dialect === 'pg' ? 'PostgreSQL' : 'MySQL/MariaDB'} ${esc(d.version)} · ผู้ใช้ <b>${esc(d.seenAs)}</b> · รหัสสถานพยาบาล <b>${esc(d.hospcode || '-')}</b>`
+      : `<i class="bi bi-check-circle-fill"></i> เชื่อมต่อสำเร็จ · MySQL/MariaDB ${esc(d.version)} · server เห็นเครื่องนี้เป็น <code>${esc(d.seenAs)}</code>`;
+    if (d.hospcode) $('auHcode').textContent = d.hospcode;
+    out.innerHTML = (d.ok ? alertBox('success', okMsg)
+        : alertBox('danger', `<i class="bi bi-x-circle-fill"></i> เชื่อมต่อได้ แต่อ่านตารางที่จำเป็นไม่ได้: ${d.missing.map(esc).join(', ')} — ${d.source === 'bms' ? 'ตารางเหล่านี้อาจอยู่ในรายการต้องห้ามของ BMS API' : 'ให้สิทธิ์ SELECT เพิ่ม'}`))
       + (/tis620|latin1/i.test(d.charset) ? alertBox('info', `<i class="bi bi-info-circle"></i> server ตั้งชุดตัวอักษรเป็น <code>${esc(d.charset)}</code> — ระบบรองรับแล้ว (สั่ง SET NAMES ให้อัตโนมัติ)`) : '')
       + (d.hospital?.name ? alertBox('light', `<i class="bi bi-hospital"></i> พบชื่อโรงพยาบาลใน HOSxP: <b>${esc(d.hospital.name)}</b>${d.hospital.code ? ` (${esc(d.hospital.code)})` : ''}`) : '')
       + `<div class="table-responsive"><table class="table table-sm su-tbl-res"><thead><tr><th>ตาราง</th><th>ใช้ทำอะไร</th><th>สถานะ</th></tr></thead><tbody>${rows}</tbody></table></div>`;
     nextBtn(2).disabled = !d.ok;
     hxSql();
     if (d.ok) {
-      if (!v('fu_host')) $('fu_host').value = v('hx_host');
+      if (!v('fu_host') && d.source !== 'bms') $('fu_host').value = v('hx_host');
       if (!v('st_name') && d.hospital?.name) { $('st_name').value = d.hospital.name; $('st_short').value = d.hospital.name.replace(/^โรงพยาบาล/, 'รพ.'); }
       renderClinics(); renderLabs(); fuSql();
     }
@@ -282,7 +298,8 @@ function payload() {
       htCheck: { enabled: $('ht_on').checked, clinic: $('ht_clinic').value, icd: v('ht_icd'), drugs: [...S.drugs.values()].map(d => ({ icode: d.icode, group: d.group })) },
       area: { label: v('ar_label'), chw: v('ar_chw'), amp: v('ar_amp') },
     },
-    auth: { modes: $('au_hosxp').checked ? ['hosxp', 'local'] : ['local'], allowGroups: v('au_groups'), allowUsers: v('au_users') },
+    auth: hxSrc() === 'bms' ? { modes: ['bms', 'local'], allowPositions: v('au_pos') }
+      : { modes: $('au_hosxp').checked ? ['hosxp', 'local'] : ['local'], allowGroups: v('au_groups'), allowUsers: v('au_users') },
     admin: { username: v('ad_user'), name: v('ad_name'), password: $('ad_pass').value },
   };
 }
@@ -297,13 +314,14 @@ function renderSummary() {
   const p = payload(), nLab = Object.values(p.site.labs).filter(x => x.trim()).length;
   const row = (k, val) => `<tr><th>${k}</th><td>${val}</td></tr>`;
   $('summary').innerHTML = `<table class="table table-sm kv-sum"><tbody>
-    ${row('HOSxP', `<code>${esc(p.hosxp.user)}@${esc(p.hosxp.host)}:${esc(p.hosxp.port)}/${esc(p.hosxp.database)}</code>`)}
+    ${row('HOSxP', p.hosxp.source === 'bms' ? `BMS Session API · รหัสสถานพยาบาล <b>${esc(S.hx?.hospcode || '-')}</b> · ${S.hx?.dialect === 'pg' ? 'PostgreSQL' : 'MySQL/MariaDB'}`
+      : `<code>${esc(p.hosxp.user)}@${esc(p.hosxp.host)}:${esc(p.hosxp.port)}/${esc(p.hosxp.database)}</code>`)}
     ${row('ที่เก็บบันทึกการติดตาม', `${fuMode() === 'separate' ? 'ฐานแยก' : 'ตารางในฐาน HOSxP'} — <code>${esc(p.followup.user)}@${esc(p.followup.host)}:${esc(p.followup.port)}/${esc(p.followup.database)}</code>${p.followup.prefix ? ` คำนำหน้า <code>${esc(p.followup.prefix)}</code>` : ''}`)}
     ${row('โรงพยาบาล', `${esc(p.site.hospitalName || '-')} (${esc(p.site.shortName || '-')})`)}
     ${row('คลินิกหลัก', p.site.clinics.map(c => `<span class="badge me-1" style="background:${esc(c.color)}">${esc(c.abbr)}</span>${esc(c.name)} <code>${esc(c.code)}</code>`).join('<br>'))}
     ${row('รหัส LAB', `${nLab} จาก ${Object.keys(p.site.labs).length} รายการ`)}
     ${row('ตรวจคลินิกความดัน', p.site.htCheck.enabled ? `เปิด — ${esc(p.site.htCheck.icd)} · ยา ${p.site.htCheck.drugs.length} รายการ` : 'ปิด')}
-    ${row('การเข้าสู่ระบบ', (p.auth.modes.includes('hosxp') ? 'บัญชี HOSxP' + (p.auth.allowGroups ? ` (กลุ่ม: ${esc(p.auth.allowGroups)})` : '') + (p.auth.allowUsers ? ` (ผู้ใช้: ${esc(p.auth.allowUsers)})` : '') + ' + ' : '') + `บัญชีสำรอง <code>${esc(p.admin.username)}</code>`)}
+    ${row('การเข้าสู่ระบบ', p.auth.modes.includes('bms') ? `เปิดจาก HOSxP${p.auth.allowPositions ? ` (ตำแหน่ง: ${esc(p.auth.allowPositions)})` : ''} + บัญชีสำรอง <code>${esc(p.admin.username)}</code>` : (p.auth.modes.includes('hosxp') ? 'บัญชี HOSxP' + (p.auth.allowGroups ? ` (กลุ่ม: ${esc(p.auth.allowGroups)})` : '') + (p.auth.allowUsers ? ` (ผู้ใช้: ${esc(p.auth.allowUsers)})` : '') + ' + ' : '') + `บัญชีสำรอง <code>${esc(p.admin.username)}</code>`)}
   </tbody></table>`;
 }
 $('saveBtn').addEventListener('click', () => busy($('saveBtn'), async () => {

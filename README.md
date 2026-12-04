@@ -2,6 +2,7 @@
 
 ระบบติดตามผู้ป่วยขาดนัดคลินิกโรคเรื้อรัง (เบาหวาน, ความดัน, หอบหืด, COPD และคลินิกอื่นใน HOSxP)
 อ่านข้อมูลจาก **HOSxP** แบบอ่านอย่างเดียว แล้วบันทึกผลการติดตามผู้ป่วยแยกไว้อีกที่หนึ่ง
+อ่าน HOSxP ได้ 2 วิธี: **ต่อ MySQL ตรง** หรือ **ผ่าน BMS Session API** (เปิดจากเมนูใน HOSxP — รองรับฐาน MySQL และ PostgreSQL) ดู [docs/BMS-API.md](docs/BMS-API.md)
 
 ต้นฉบับพัฒนาโดย กลุ่มงานสุขภาพดิจิทัล โรงพยาบาลเขาสวนกวาง จ.ขอนแก่น
 
@@ -20,7 +21,7 @@
 
 ## ความปลอดภัย
 
-- Login ด้วย **บัญชีเจ้าหน้าที่ใน HOSxP** (ตาราง `opduser`) หรือบัญชีสำรองของระบบ (bcrypt)
+- Login ด้วย **บัญชีเจ้าหน้าที่ใน HOSxP** (ตาราง `opduser`) หรือ **เปิดจาก HOSxP ด้วย `bms-session-id`** หรือบัญชีสำรองของระบบ (bcrypt)
 - จำกัดผู้มีสิทธิ์ตามกลุ่ม/รายชื่อ และตรวจซ้ำระหว่างใช้งานว่าบัญชียังเปิดอยู่
 - จำกัดจำนวนครั้งที่ลองรหัสผ่านผิด, CSRF token ทุกคำขอที่บันทึกข้อมูล, Content-Security-Policy
 - **บันทึก log ทุกการเปิดดู/บันทึก/ลบ/ส่งออกข้อมูลผู้ป่วย** (ตาราง `access_log`) ตามแนวทาง PDPA
@@ -30,7 +31,7 @@
 
 ## ติดตั้ง
 
-**ต้องมี:** Node.js 20 ขึ้นไป (แนะนำรุ่น LTS) · HOSxP (MySQL/MariaDB) · บัญชีผู้ดูแลฐานข้อมูลสำหรับสร้างผู้ใช้
+**ต้องมี:** Node.js 20 ขึ้นไป (แนะนำรุ่น LTS) · HOSxP (MySQL/MariaDB — หรือ PostgreSQL เมื่อใช้ BMS Session API) · ฐาน MySQL/MariaDB สำหรับเก็บบันทึกการติดตาม
 
 ```bash
 git clone https://github.com/soraphat2/ksk-smart-followup.git
@@ -148,6 +149,13 @@ npm run add-user -- somchai --disable
 
 ---
 
+## อ่าน HOSxP ผ่าน BMS Session API
+
+เลือก "ผ่าน BMS Session API" ในขั้นที่ 2 ของหน้าติดตั้ง (หรือตั้ง `HOS_SOURCE=bms`) แล้วให้ผู้ใช้เปิดระบบจากเมนูใน HOSxP
+ระบบไม่ต้องใช้ผู้ใช้ MySQL ของ HOSxP — รายละเอียด ข้อจำกัด และการทดสอบด้วย session จริง (`npm run check-bms`) อยู่ที่ [docs/BMS-API.md](docs/BMS-API.md)
+
+---
+
 ## อัปเกรดจากเวอร์ชันก่อน
 
 - **ติดตั้งที่ใช้ `.env` อยู่แล้ว** (เช่น รพ.เขาสวนกวาง): ใช้ `.env` เดิมได้ — เพิ่มไฟล์ `config/site.json` โดยคัดลอกจาก `config/examples/khaosuankwang.site.json` (หรือตัวอย่างอื่นแล้วแก้ค่า)
@@ -177,13 +185,15 @@ src/
   setup.ts        API หน้าติดตั้งครั้งแรก
   config.ts       โหลด config/settings.json + config/site.json + .env
   db.ts           การเชื่อมต่อ (UTF-8 และ TIS-620), สร้างตาราง, audit log
+  hossrc.ts       แหล่งข้อมูล HOSxP แบบกลาง (MySQL ตรง / BMS API) — SQL ใช้ได้ทั้ง MySQL และ PostgreSQL
+  bms.ts          BMS Session API client (PasteJSON, /api/sql)
   auth.ts         login / logout / CSRF / ตรวจสิทธิ์ซ้ำ
   hosxpAuth.ts    ตรวจบัญชี opduser
   report.ts       สรุปผลหน้าหลัก + CSV
   api.ts          popup รายคน, บันทึกการติดตาม, พิกัดหมุด
   appt.ts         นิยามสถานะนัด + จับคู่ รพ.สต.
   params.ts, util.ts, tz.ts
-  scripts/        add-user, check-hosxp-login
+  scripts/        add-user, check-hosxp-login, check-bms
 views/            หน้า EJS (escape อัตโนมัติ)
 public/           JS/CSS ฝั่งเบราว์เซอร์
 sql/              คำสั่ง SQL สำหรับผู้ดูแลฐานข้อมูล

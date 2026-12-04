@@ -1,0 +1,184 @@
+/**
+ * BMS Session API client (HOSxP)
+ *
+ *  1) HOSxP เปิดระบบพร้อม ?bms-session-id=...  → resolveSession() เรียก PasteJSON
+ *     ได้ bms_url (tunnel ของโรงพยาบาล) + bms_session_code (Bearer) + ข้อมูลผู้ใช้ + expired_second
+ *  2) อ่านข้อมูลด้วย POST {bms_url}/api/sql  { sql, app, params: { name: { value, value_type } } }
+ *     - อ่านอย่างเดียว (SELECT/WITH ...) ทีละ 1 คำสั่ง
+ *     - HTTP 200 ไม่ได้แปลว่าสำเร็จ: ต้องดู MessageCode ใน body เสมอ
+ *
+ * ความปลอดภัย
+ *  - Bearer เก็บใน session ฝั่งเซิร์ฟเวอร์เท่านั้น ไม่ส่งให้ browser และไม่เขียนลง log
+ *  - ไม่อ่าน/ไม่เก็บ result.auth_key
+ *  - bms_url ต้องเป็น https และอยู่ในโดเมนที่อนุญาต (bms.urlSuffixes) + hospital_code ต้องตรงกับที่ตั้งไว้
+ */
+import { bmsCfg, BmsConf } from './config';
+
+export type Dialect = 'mysql' | 'pg';
+export interface BmsSession {
+  url: string;            // bms_url (ไม่มี / ท้าย)
+  token: string;          // bms_session_code หรือ key_value
+  hospcode: string;
+  name: string;
+  position: string;
+  doctorCode: string;
+  dbType: string;         // ค่าที่ PasteJSON รายงาน (อาจไม่ตรงความจริง)
+  dialect: Dialect;       // ตรวจจริงด้วย SELECT VERSION()
+  version: string;
+  exp: number;            // epoch ms ที่ session หมดอายุ
+}
+
+/** session ของ HOSxP หมดอายุ / token ใช้ไม่ได้ → ต้องเปิดระบบใหม่จาก HOSxP */
+export class BmsExpired extends Error {}
+/** BMS API ปฏิเสธคำขอ (SQL ผิด, ตารางต้องห้าม, ฯลฯ) */
+export class BmsError extends Error {
+  constructor(message: string, public code: number) { super(message); }
+}
+
+const ID_RE = /^[A-Za-z0-9._~-]{6,200}$/;
+export const validSessionId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
+
+/** ตรวจ bms_url: https (หรือ http://127.0.0.1 สำหรับทดสอบ) และ hostname ลงท้ายด้วยโดเมนที่อนุญาต */
+export function checkBmsUrl(raw: string, conf: Pick<BmsConf, 'urlSuffixes'> = bmsCfg): string {
+  let u: URL;
+  try { u = new URL(raw); } catch { throw new BmsError('BMS API URL ไม่ถูกต้อง', 0); }
+  const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+  if (u.protocol !== 'https:' && !(local && u.protocol === 'http:')) throw new BmsError('BMS API URL ต้องเป็น https', 0);
+  if (u.username || u.password) throw new BmsError('BMS API URL ไม่ถูกต้อง', 0);
+  const ok = conf.urlSuffixes.some(sfx => {
+    const x = sfx.trim().toLowerCase();
+    return x !== '' && (u.hostname === x.replace(/^\./, '') || (x.startsWith('.') && u.hostname.endsWith(x)));
+  });
+  if (!ok) throw new BmsError(`BMS API URL (${u.hostname}) ไม่อยู่ในโดเมนที่อนุญาต — ตั้งค่า BMS_URL_SUFFIXES`, 0);
+  return u.origin + u.pathname.replace(/\/+$/, '');
+}
+
+async function getJson(url: string, init: RequestInit, timeoutMs: number): Promise<{ status: number; body: any }> {
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+  } catch (e: any) {
+    const why = e?.name === 'TimeoutError' ? 'หมดเวลารอ' : (e?.cause?.code ?? e?.message ?? 'เชื่อมต่อไม่ได้');
+    throw new BmsError(`ติดต่อ ${new URL(url).host} ไม่ได้ (${why})`, 0);
+  }
+  const text = await res.text();
+  let body: any = null;
+  try { body = text ? JSON.parse(text) : null; } catch { /* ไม่ใช่ JSON */ }
+  return { status: res.status, body };
+}
+
+/** PasteJSON: bms-session-id → session (ยังไม่ตรวจ dialect) */
+export async function pasteJson(sessionId: string, conf: BmsConf = bmsCfg): Promise<Omit<BmsSession, 'dialect' | 'version'>> {
+  if (!validSessionId(sessionId)) throw new BmsError('bms-session-id ไม่ถูกต้อง', 400);
+  const u = new URL(conf.pasteUrl);
+  u.searchParams.set('Action', 'GET');
+  u.searchParams.set('code', sessionId);
+  const { status, body } = await getJson(u.toString(), { method: 'GET', headers: { Accept: 'application/json' } }, Math.min(conf.timeoutMs, 30000));
+  if (!body || typeof body !== 'object') throw new BmsError(`PasteJSON ตอบกลับไม่ถูกต้อง (HTTP ${status})`, status);
+  const mc = Number(body.MessageCode);
+  if (mc === 500) throw new BmsExpired('session ของ HOSxP หมดอายุ — กรุณาเปิดระบบใหม่จาก HOSxP');
+  if (mc !== 200) throw new BmsError(`PasteJSON: ${String(body.Message ?? 'ไม่ทราบสาเหตุ').slice(0, 200)} (MessageCode ${mc})`, mc);
+  const r = body.result ?? {};
+  const ui = r.user_info ?? {};
+  if (!ui.bms_url) throw new BmsError('BMS API URL is missing from the session response', 0);
+  const token = String(ui.bms_session_code || r.key_value || '');
+  if (!token) throw new BmsError('Bearer token is missing from the session response', 0);
+  const sec = Number(r.expired_second);
+  return {
+    url: checkBmsUrl(String(ui.bms_url), conf),
+    token,
+    hospcode: String(ui.hospital_code ?? '').trim(),
+    name: String(ui.name ?? '').trim(),
+    position: String(ui.position ?? '').trim(),
+    doctorCode: String(ui.doctor_code ?? '').trim(),
+    dbType: String(ui.bms_database_type ?? '').trim(),
+    // อ่านอายุจาก expired_second เสมอ (ห้าม hardcode) — ถ้าไม่มีค่า ถือว่า 1 ชั่วโมงเพื่อความปลอดภัย
+    exp: Date.now() + (Number.isFinite(sec) && sec > 0 ? sec : 3600) * 1000,
+  };
+}
+
+/* ---------- /api/sql ---------- */
+export type ValueType = string;
+export interface BmsParam { value: unknown; value_type: ValueType }
+
+/**
+ * ชนิด value_type ของพารามิเตอร์ — เอกสารหลักยืนยันแล้วว่ามี "date"
+ * ชื่อชนิดอื่นอ้างอิง 02-data-types.md (ถ้าไฟล์นั้นใช้ชื่อต่างไป แก้ที่ฟังก์ชันนี้จุดเดียว)
+ */
+export function valueTypeOf(v: unknown): ValueType {
+  if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'float';
+  if (typeof v === 'boolean') return 'boolean';
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return 'date';
+  return 'string';
+}
+
+/** แปลง SQL แบบ ? (+ array สำหรับ IN (?)) เป็น :p1, :p2_0 ... แบบที่ /api/sql ใช้ */
+export function toNamed(sql: string, params: unknown[]): { sql: string; params: Record<string, BmsParam> } {
+  const out: Record<string, BmsParam> = {};
+  let i = 0, res = '', quote = '';
+  for (let k = 0; k < sql.length; k++) {
+    const ch = sql[k];
+    if (quote) { res += ch; if (ch === quote) quote = ''; continue; }
+    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; res += ch; continue; }
+    if (ch !== '?') { res += ch; continue; }
+    if (i >= params.length) throw new Error('จำนวนพารามิเตอร์ไม่ครบ');
+    const v = params[i++];
+    const name = 'p' + i;
+    if (Array.isArray(v)) {
+      if (!v.length) { res += 'NULL'; continue; }          // IN (NULL) = ไม่ตรงกับอะไรเลย
+      res += v.map((x, j) => { out[`${name}_${j}`] = { value: x, value_type: valueTypeOf(x) }; return `:${name}_${j}`; }).join(', ');
+    } else {
+      out[name] = { value: v ?? null, value_type: valueTypeOf(v) };
+      res += ':' + name;
+    }
+  }
+  if (i !== params.length) throw new Error('จำนวนพารามิเตอร์เกิน');
+  return { sql: res, params: out };
+}
+
+/** ค่าวันที่ที่มาเป็น ISO datetime เที่ยงคืน → YYYY-MM-DD ให้เหมือนโหมด MySQL (dateStrings) */
+const ISO_MIDNIGHT = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|[+-]00:?00)?$/;
+function normRow(r: Record<string, unknown>) {
+  for (const k of Object.keys(r)) {
+    const v = r[k];
+    if (typeof v === 'string') { const m = ISO_MIDNIGHT.exec(v); if (m) r[k] = m[1]; }
+  }
+  return r;
+}
+
+export async function bmsSql(s: Pick<BmsSession, 'url' | 'token'>, sql: string, params: Record<string, BmsParam> = {},
+  conf: Pick<BmsConf, 'app' | 'timeoutMs'> = bmsCfg): Promise<Record<string, unknown>[]> {
+  const body: Record<string, unknown> = { sql, app: conf.app };
+  if (Object.keys(params).length) body.params = params;
+  const { status, body: r } = await getJson(s.url + '/api/sql', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${s.token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  }, conf.timeoutMs);
+  if (status === 501 || status === 401) throw new BmsExpired('session ของ HOSxP หมดอายุหรือใช้ไม่ได้ — กรุณาเปิดระบบใหม่จาก HOSxP');
+  if (!r || typeof r !== 'object') throw new BmsError(`BMS API ตอบกลับไม่ถูกต้อง (HTTP ${status})`, status);
+  const mc = Number(r.MessageCode);
+  if (mc !== 200) {
+    const m = String(r.Message ?? '').slice(0, 300);
+    if (mc === 401 || mc === 501 || (mc === 500 && /session|token|expire|unauthori/i.test(m))) throw new BmsExpired('session ของ HOSxP หมดอายุ — กรุณาเปิดระบบใหม่จาก HOSxP');
+    throw new BmsError(`BMS API: ${m || 'ไม่ทราบสาเหตุ'} (MessageCode ${mc})`, mc);
+  }
+  const data = Array.isArray(r.data) ? r.data : [];
+  return data.map((x: Record<string, unknown>) => normRow({ ...x }));
+}
+
+/** ตรวจชนิดฐานข้อมูลจริง (bms_database_type อาจรายงานไม่ตรง) */
+export async function detectDialect(s: Pick<BmsSession, 'url' | 'token'>, conf: Pick<BmsConf, 'app' | 'timeoutMs'> = bmsCfg) {
+  const rows = await bmsSql(s, 'SELECT VERSION() AS v', {}, conf);
+  const version = String(Object.values(rows[0] ?? {})[0] ?? '');
+  return { version, dialect: (/postgres/i.test(version) ? 'pg' : 'mysql') as Dialect };
+}
+
+/** PasteJSON + ตรวจ dialect + ตรวจรหัสโรงพยาบาล */
+export async function openSession(sessionId: string, conf: BmsConf = bmsCfg): Promise<BmsSession> {
+  const base = await pasteJson(sessionId, conf);
+  if (conf.hospitalCode && base.hospcode !== conf.hospitalCode)
+    throw new BmsError(`session นี้เป็นของสถานพยาบาลรหัส ${base.hospcode || '-'} ไม่ใช่ ${conf.hospitalCode}`, 403);
+  const d = await detectDialect(base, conf);
+  return { ...base, ...d };
+}

@@ -1,6 +1,6 @@
 {
   "name": "ksk-smart-followup",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "ระบบติดตามผู้ป่วยขาดนัดคลินิกโรคเรื้อรัง (DM/HT/Asthma/COPD ฯลฯ) บน HOSxP — Node.js + TypeScript",
   "main": "dist/server.js",
@@ -10,7 +10,8 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "add-user": "tsx src/scripts/add-user.ts",
-    "check-hosxp": "tsx src/scripts/check-hosxp-login.ts"
+    "check-hosxp": "tsx src/scripts/check-hosxp-login.ts",
+    "check-bms": "tsx src/scripts/check-bms.ts"
   },
   "engines": {
     "node": ">=18.18"
@@ -35,5 +36,8 @@
     "@types/node": "^22.10.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
   }
 }

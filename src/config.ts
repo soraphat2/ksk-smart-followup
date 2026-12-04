@@ -20,10 +20,27 @@ export const SITE_FILE = path.join(CONFIG_DIR, 'site.json');
 
 /* ====================== ชนิดข้อมูล ====================== */
 export interface DbConf { host: string; port: number; database: string; user: string; password: string }
-export type AuthMode = 'hosxp' | 'local';
+export type AuthMode = 'bms' | 'hosxp' | 'local';
+/** วิธีอ่านข้อมูล HOSxP: ต่อ MySQL ตรง หรือผ่าน BMS Session API (HOSxP ส่ง bms-session-id มาตอนเปิดระบบ) */
+export type HosSource = 'mysql' | 'bms';
+export interface BmsConf {
+  /** URL ของ PasteJSON (แปลง bms-session-id → bms_url + Bearer) */
+  pasteUrl: string;
+  /** รหัสสถานพยาบาล 5 หลัก — รับเฉพาะ session ของโรงพยาบาลนี้ */
+  hospitalCode: string;
+  /** ชื่อแอปที่ส่งในฟิลด์ app ของ /api/sql (ใช้ทำ log ฝั่ง BMS) */
+  app: string;
+  /** โดเมนที่ยอมให้เป็น bms_url (กัน session ปลอมชี้ไปเครื่องอื่น) */
+  urlSuffixes: string[];
+  timeoutMs: number;
+  /** จำกัดตำแหน่งที่ใช้ระบบได้ (position ใน HOSxP) — ว่าง = ทุกคนที่เปิดจาก HOSxP ได้ */
+  allowPositions: string[];
+}
 export interface Settings {
   server: { port: number; host: string; sessionSecret: string; sessionHours: number; cookieSecure: boolean; trustProxy: boolean };
-  hosxp: DbConf;
+  /** source = mysql: ใช้ host/user ด้านล่าง · source = bms: อ่านผ่าน BMS API (host ว่างได้ ถ้ากรอกไว้จะใช้เป็นทางสำรองของบัญชีสำรอง) */
+  hosxp: DbConf & { source: HosSource };
+  bms: BmsConf;
   followup: DbConf & { tablePrefix: string; autoCreate: boolean };
   auth: { modes: AuthMode[]; allowUsers: string[]; allowGroups: string[]; groupColumn: string; recheckMinutes: number };
 }
@@ -80,7 +97,8 @@ export function defaultSite(): Site {
 export function defaultSettings(): Settings {
   return {
     server: { port: 3000, host: '0.0.0.0', sessionSecret: '', sessionHours: 8, cookieSecure: false, trustProxy: false },
-    hosxp: { host: '', port: 3306, database: 'hos', user: '', password: '' },
+    hosxp: { source: 'mysql', host: '', port: 3306, database: 'hos', user: '', password: '' },
+    bms: { pasteUrl: 'https://hosxp.net/phapi/PasteJSON', hospitalCode: '', app: 'KSK.SmartFollowup', urlSuffixes: ['.hosxp.net'], timeoutMs: 120000, allowPositions: [] },
     followup: { host: '', port: 3306, database: 'ksk_followup', user: '', password: '', tablePrefix: '', autoCreate: true },
     auth: { modes: ['hosxp', 'local'], allowUsers: [], allowGroups: [], groupColumn: 'groupname', recheckMinutes: 15 },
   };
@@ -97,6 +115,9 @@ export let cfg = { port: 3000, host: '0.0.0.0', sessionSecret: '', sessionHours:
   hos: SETTINGS.hosxp as DbConf, fu: SETTINGS.followup as DbConf };
 export let fuCfg = { prefix: '', autoCreate: true };
 export let authCfg = SETTINGS.auth;
+export let bmsCfg: BmsConf & { enabled: boolean } = { ...SETTINGS.bms, enabled: false };
+/** มีการตั้งค่า MySQL ของ HOSxP ไว้หรือไม่ (โหมด bms ใช้เป็นทางสำรองได้) */
+export let hosMysqlReady = false;
 export let CLINICS = new Map<string, ClinicMeta>();
 export let RPST_CHW = '';
 export let RPST_AMP = '';
@@ -172,6 +193,13 @@ function envOverrides(s: Settings): Settings {
     o[k].user = str(pre + 'USER', o[k].user);
     o[k].password = process.env[pre + 'PASS'] !== undefined && E(pre + 'USER') !== undefined ? (process.env[pre + 'PASS'] ?? '') : o[k].password;
   }
+  if (E('HOS_SOURCE')) o.hosxp.source = E('HOS_SOURCE') === 'bms' ? 'bms' : 'mysql';
+  o.bms.pasteUrl = str('BMS_PASTE_URL', o.bms.pasteUrl);
+  o.bms.hospitalCode = str('BMS_HOSPITAL_CODE', o.bms.hospitalCode);
+  o.bms.app = str('BMS_APP', o.bms.app);
+  if (E('BMS_URL_SUFFIXES')) o.bms.urlSuffixes = list(E('BMS_URL_SUFFIXES')!);
+  o.bms.timeoutMs = num('BMS_TIMEOUT_MS', o.bms.timeoutMs);
+  if (process.env.BMS_ALLOW_POSITIONS !== undefined) o.bms.allowPositions = list(process.env.BMS_ALLOW_POSITIONS);
   if (process.env.FU_TABLE_PREFIX !== undefined) o.followup.tablePrefix = process.env.FU_TABLE_PREFIX;
   o.followup.autoCreate = bool('FU_AUTO_CREATE', o.followup.autoCreate);
   if (E('AUTH_MODE')) o.auth.modes = list(E('AUTH_MODE')!).map(x => x.toLowerCase()) as AuthMode[];
@@ -182,17 +210,31 @@ function envOverrides(s: Settings): Settings {
   return o;
 }
 
+/** ค่า BMS สำหรับหน้าติดตั้ง (ค่าเริ่มต้น + .env) */
+export const setupBmsConf = (): BmsConf => envOverrides(defaultSettings()).bms;
+
 /** ตรวจค่าที่จำเป็น — คืนรายการปัญหา (ว่าง = ใช้งานได้) */
 export function validateSettings(s: Settings): string[] {
   const err: string[] = [];
-  if (!s.hosxp.host) err.push('ยังไม่ได้ระบุ host ของฐาน HOSxP');
-  if (!s.hosxp.user) err.push('ยังไม่ได้ระบุผู้ใช้ฐาน HOSxP');
+  const bms = s.hosxp.source === 'bms';
+  if (bms) {
+    if (!/^\d{5}$/.test(s.bms.hospitalCode)) err.push('โหมด BMS API ต้องระบุรหัสสถานพยาบาล 5 หลัก (BMS_HOSPITAL_CODE)');
+    if (!/^https:\/\//.test(s.bms.pasteUrl) && !/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(s.bms.pasteUrl)) err.push('BMS_PASTE_URL ต้องเป็น https');
+    if (!s.bms.urlSuffixes.length) err.push('ต้องระบุโดเมนของ bms_url ที่ยอมรับ (BMS_URL_SUFFIXES)');
+    if (!s.auth.modes.includes('bms')) err.push('โหมด BMS API ต้องเปิดวิธีเข้าสู่ระบบ bms (AUTH_MODE=bms,local)');
+    if (s.auth.modes.includes('hosxp') && !s.hosxp.host) err.push('การ login ด้วยรหัส HOSxP (hosxp) ต้องตั้งค่า MySQL ของ HOSxP ด้วย');
+  } else {
+    if (!s.hosxp.host) err.push('ยังไม่ได้ระบุ host ของฐาน HOSxP');
+    if (!s.hosxp.user) err.push('ยังไม่ได้ระบุผู้ใช้ฐาน HOSxP');
+    if (s.auth.modes.includes('bms')) err.push('วิธีเข้าสู่ระบบ bms ใช้ได้เฉพาะเมื่อ HOS_SOURCE=bms');
+  }
+  if (s.hosxp.host && !s.hosxp.user) err.push('ยังไม่ได้ระบุผู้ใช้ฐาน HOSxP');
   if (!s.followup.host) err.push('ยังไม่ได้ระบุ host ของฐานบันทึกการติดตาม');
   if (!s.followup.user) err.push('ยังไม่ได้ระบุผู้ใช้ฐานบันทึกการติดตาม');
   if (!/^[A-Za-z0-9_$]{1,64}$/.test(s.hosxp.database)) err.push('ชื่อฐาน HOSxP ไม่ถูกต้อง');
   if (!/^[A-Za-z0-9_$]{1,64}$/.test(s.followup.database)) err.push('ชื่อฐานบันทึกการติดตามไม่ถูกต้อง');
   if (!/^[A-Za-z0-9_]{0,20}$/.test(s.followup.tablePrefix)) err.push('คำนำหน้าตารางใช้ได้เฉพาะ a-z 0-9 _ ไม่เกิน 20 ตัว');
-  if (!s.auth.modes.length || s.auth.modes.some(m => m !== 'hosxp' && m !== 'local')) err.push('วิธีเข้าสู่ระบบต้องเป็น hosxp และ/หรือ local');
+  if (!s.auth.modes.length || s.auth.modes.some(m => m !== 'bms' && m !== 'hosxp' && m !== 'local')) err.push('วิธีเข้าสู่ระบบต้องเป็น bms, hosxp และ/หรือ local');
   if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(s.auth.groupColumn)) err.push('ชื่อคอลัมน์กลุ่มของ opduser ไม่ถูกต้อง');
   if (s.server.sessionSecret.length < 32) err.push('SESSION_SECRET ต้องยาวอย่างน้อย 32 ตัวอักษร');
   return err;
@@ -200,7 +242,7 @@ export function validateSettings(s: Settings): string[] {
 
 /** ระบบตั้งค่าแล้วหรือยัง (มี settings.json หรือกำหนดผ่าน .env) */
 export function isConfigured(): boolean {
-  return fs.existsSync(SETTINGS_FILE) || !!E('HOS_DB_HOST');
+  return fs.existsSync(SETTINGS_FILE) || !!E('HOS_DB_HOST') || E('HOS_SOURCE') === 'bms';
 }
 
 /** กำหนดค่าทั้งหมดให้โมดูลอื่นใช้ */
@@ -210,6 +252,8 @@ export function applyConfig(settings: Settings, site: Site) {
   cfg = { ...settings.server, hos: settings.hosxp, fu: settings.followup };
   fuCfg = { prefix: settings.followup.tablePrefix, autoCreate: settings.followup.autoCreate };
   authCfg = { ...settings.auth, allowUsers: settings.auth.allowUsers.map(u => u.toLowerCase()) };
+  bmsCfg = { ...settings.bms, enabled: settings.hosxp.source === 'bms' };
+  hosMysqlReady = !!settings.hosxp.host && !!settings.hosxp.user;
   const badge: Record<string, string> = { DM: 'badge-dm', HT: 'badge-ht', AS: 'badge-as', COPD: 'badge-copd' };
   CLINICS = new Map(site.clinics.map((c, i) => [String(c.code),
     [c.abbr, c.name, badge[c.abbr] ?? 'badge-other', c.color || CLINIC_PALETTE[i % CLINIC_PALETTE.length]] as ClinicMeta]));

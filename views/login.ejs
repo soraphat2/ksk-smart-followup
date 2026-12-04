@@ -10,7 +10,9 @@
 <link href="static/login.css" rel="stylesheet">
 </head>
 <body>
-<% const hx = (typeof modes !== 'undefined') && modes.includes('hosxp'); %>
+<% const hx = (typeof modes !== 'undefined') && modes.includes('hosxp');
+   const isBms = (typeof bms !== 'undefined') && bms;
+   const pwForm = !isBms || modes.includes('hosxp') || modes.includes('local'); %>
 
 <!-- ฉากหลัง: เมฆ + คลื่นสีเขียว -->
 <div class="sky" aria-hidden="true"><span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span></div>
@@ -72,13 +74,32 @@
       <path d="M0 16 H190 L200 6 L212 26 L224 2 L234 22 L242 16 H440" fill="none" stroke="#1f9d55" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
     </svg>
 
+    <% if (error) { %><div class="alert" role="alert"><i class="bi bi-exclamation-circle-fill"></i> <%= error %></div><% } %>
+
+    <% if (isBms) { %>
+    <div class="bms-box">
+      <div class="bms-head"><i class="bi bi-window-stack"></i> เปิดจากโปรแกรม HOSxP</div>
+      <p>เลือกเมนูของระบบนี้ใน HOSxP ระบบจะเข้าสู่ระบบด้วยบัญชี HOSxP ของคุณให้อัตโนมัติ ไม่ต้องกรอกรหัสผ่าน</p>
+      <details class="bms-paste">
+        <summary>มี bms-session-id อยู่แล้ว? วางที่นี่</summary>
+        <form method="post" action="login/bms" class="bms-form" autocomplete="off">
+          <input type="hidden" name="_csrf" value="<%= csrf %>">
+          <label class="field"><i class="bi bi-key"></i>
+            <input name="sid" required maxlength="200" pattern="[A-Za-z0-9._~\-]{6,200}" placeholder="bms-session-id" aria-label="bms-session-id" spellcheck="false"></label>
+          <button class="btn-login btn-bms"><i class="bi bi-box-arrow-in-right"></i> เข้าด้วย session ของ HOSxP</button>
+        </form>
+      </details>
+    </div>
+    <% if (pwForm) { %><div class="or"><span>หรือ บัญชีสำรองของผู้ดูแล</span></div><% } %>
+    <% } %>
+
+    <% if (pwForm) { %>
     <form method="post" action="login" autocomplete="on" id="loginForm" novalidate>
       <input type="hidden" name="_csrf" value="<%= csrf %>">
-      <% if (error) { %><div class="alert" role="alert"><i class="bi bi-exclamation-circle-fill"></i> <%= error %></div><% } %>
 
       <label class="field">
         <i class="bi bi-person"></i>
-        <input name="username" required maxlength="50" autocomplete="username" autofocus
+        <input name="username" required maxlength="50" autocomplete="username" <%= isBms ? '' : 'autofocus' %>
                placeholder="ชื่อผู้ใช้งาน (Username)" aria-label="ชื่อผู้ใช้งาน">
       </label>
       <label class="field">
@@ -88,8 +109,9 @@
         <button type="button" class="eye" id="pwToggle" aria-label="แสดงรหัสผ่าน" title="แสดง/ซ่อนรหัสผ่าน"><i class="bi bi-eye-slash"></i></button>
       </label>
 
-      <button class="btn-login" id="loginBtn"><i class="bi bi-box-arrow-in-right"></i> เข้าสู่ระบบ</button>
+      <button class="btn-login<%= isBms ? ' btn-alt' : '' %>" id="loginBtn"><i class="bi bi-box-arrow-in-right"></i> เข้าสู่ระบบ</button>
     </form>
+    <% } %>
 
     <% if (hx) { %>
     <div class="or"><span>บัญชีที่ใช้</span></div>

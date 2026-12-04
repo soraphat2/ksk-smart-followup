@@ -24,6 +24,22 @@ export function addYears(s: string, n: number): string {
   const p = parseYmd(s)!;
   return new Date(Date.UTC(p[0] + n, p[1] - 1, p[2])).toISOString().slice(0, 10); // 29 ก.พ. -> 1 มี.ค. เหมือน PHP
 }
+/** บวก/ลบเดือนแบบ MySQL DATE_ADD(... INTERVAL n MONTH): วันเกินสิ้นเดือนปัดเป็นวันสุดท้ายของเดือน */
+export function addMonths(s: string, n: number): string {
+  const p = parseYmd(s)!;
+  const first = new Date(Date.UTC(p[0], p[1] - 1 + n, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(p[2], last))).toISOString().slice(0, 10);
+}
+/** อายุเป็นปีเต็ม (แทน TIMESTAMPDIFF(YEAR, birthday, CURDATE())) */
+export function ageYears(birthday: unknown, today: string): number | null {
+  const b = String(birthday ?? '').slice(0, 10);
+  const p = parseYmd(b), t = parseYmd(today);
+  if (!p || !t) return null;
+  let a = t[0] - p[0];
+  if (t[1] < p[1] || (t[1] === p[1] && t[2] < p[2])) a--;
+  return a >= 0 && a < 150 ? a : null;
+}
 export const dayDiff = (a: string, b: string) => Math.round((utc(a) - utc(b)) / 86400000);
 
 export function validDate(s: unknown): s is string {

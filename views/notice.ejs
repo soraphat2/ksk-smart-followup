@@ -12,6 +12,10 @@
   <section class="card">
     <h1 style="font-size:1.6rem"><i class="bi bi-gear-wide-connected"></i> <%= title %></h1>
     <p style="margin:16px 0 0;line-height:1.7"><%= message %></p>
+    <% if (typeof csrf !== 'undefined' && csrf) { %>
+    <form method="post" action="logout" style="margin-top:18px"><input type="hidden" name="_csrf" value="<%= csrf %>">
+      <button class="btn-login btn-alt"><i class="bi bi-box-arrow-left"></i> ออกจากระบบ</button></form>
+    <% } %>
   </section>
 </main>
 </body>

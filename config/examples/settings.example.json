@@ -8,11 +8,22 @@
     "trustProxy": false
   },
   "hosxp": {
+    "source": "mysql",
     "host": "192.168.x.x",
     "port": 3306,
     "database": "hos",
     "user": "followup_ro",
     "password": ""
+  },
+  "bms": {
+    "pasteUrl": "https://hosxp.net/phapi/PasteJSON",
+    "hospitalCode": "(รหัสสถานพยาบาล 5 หลัก — ใช้เมื่อ hosxp.source = \"bms\")",
+    "app": "KSK.SmartFollowup",
+    "urlSuffixes": [
+      ".hosxp.net"
+    ],
+    "timeoutMs": 120000,
+    "allowPositions": []
   },
   "followup": {
     "host": "192.168.x.x",

@@ -54,9 +54,20 @@
 
       <!-- 2. HOSxP -->
       <section class="su-card" data-step="2" hidden>
-        <h2><i class="bi bi-database-fill"></i> เชื่อมต่อฐานข้อมูล HOSxP</h2>
-        <p class="text-muted">ระบบอ่านข้อมูลนัด/การมารับบริการ/ผู้ป่วยจาก HOSxP แบบ <b>อ่านอย่างเดียว</b> — แนะนำให้สร้างผู้ใช้ MySQL เฉพาะสำหรับระบบนี้ (ดูคำสั่ง SQL ด้านล่าง) ไม่ควรใช้ root / sa</p>
-        <div class="row g-3">
+        <h2><i class="bi bi-database-fill"></i> เชื่อมต่อ HOSxP</h2>
+        <p class="text-muted">ระบบอ่านข้อมูลนัด/การมารับบริการ/ผู้ป่วยจาก HOSxP แบบ <b>อ่านอย่างเดียว</b> — เลือกวิธีเชื่อมต่อ</p>
+        <div class="su-choice">
+          <label class="su-opt"><input type="radio" name="hxsrc" value="mysql" checked>
+            <div><b>ต่อฐานข้อมูล MySQL ของ HOSxP โดยตรง</b><div class="small text-muted">ใช้ผู้ใช้ MySQL แบบอ่านอย่างเดียว · ทำงานได้แม้ไม่มีอินเทอร์เน็ต</div></div></label>
+          <label class="su-opt"><input type="radio" name="hxsrc" value="bms">
+            <div><b>ผ่าน BMS Session API</b> <span class="badge text-bg-info">ไม่ต้องเปิดพอร์ตฐานข้อมูล</span><div class="small text-muted">ผู้ใช้เปิดระบบจากเมนูใน HOSxP (ส่ง <code>bms-session-id</code> มา) · อ่านข้อมูลผ่าน <code>/api/sql</code> ด้วยสิทธิ์ของผู้ใช้คนนั้น · รองรับ MySQL และ PostgreSQL · เครื่องที่รันระบบต้องออกอินเทอร์เน็ตได้</div></div></label>
+        </div>
+        <div id="hxBms" class="mt-3" hidden>
+          <label class="form-label">bms-session-id สำหรับทดสอบ</label>
+          <input class="form-control su-mono" id="hx_sid" autocomplete="off" spellcheck="false" maxlength="200" placeholder="วาง bms-session-id ที่ได้จาก HOSxP">
+          <div class="form-text">เปิดเมนูของระบบนี้ (หรือ addon ใดก็ได้) จาก HOSxP แล้วคัดลอกค่าหลัง <code>bms-session-id=</code> ใน URL — ใช้เพื่อทดสอบและอ่านรหัสสถานพยาบาลเท่านั้น ระบบไม่บันทึกค่านี้</div>
+        </div>
+        <div class="row g-3 mt-1" id="hxMysql">
           <div class="col-md-5"><label class="form-label">Host / IP ของ server HOSxP</label><input class="form-control" id="hx_host" placeholder="เช่น 192.168.1.10"></div>
           <div class="col-md-2"><label class="form-label">พอร์ต</label><input class="form-control" id="hx_port" value="3306" inputmode="numeric"></div>
           <div class="col-md-5"><label class="form-label">ชื่อฐานข้อมูล</label><input class="form-control" id="hx_db" value="hos"></div>
@@ -65,7 +76,7 @@
         </div>
         <div class="mt-3 d-flex gap-2 flex-wrap">
           <button class="btn btn-success" id="hxTest"><i class="bi bi-plug"></i> ทดสอบการเชื่อมต่อ</button>
-          <button class="btn btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#hxSql"><i class="bi bi-code-slash"></i> คำสั่ง SQL สร้างผู้ใช้อ่านอย่างเดียว</button>
+          <button class="btn btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#hxSql" id="hxSqlBtn"><i class="bi bi-code-slash"></i> คำสั่ง SQL สร้างผู้ใช้อ่านอย่างเดียว</button>
         </div>
         <div class="collapse" id="hxSql"><pre class="su-sql" id="hxSqlText"></pre></div>
         <div id="hxResult" class="mt-3"></div>
@@ -156,6 +167,13 @@
       <!-- 6. การเข้าสู่ระบบ -->
       <section class="su-card" data-step="6" hidden>
         <h2><i class="bi bi-person-lock"></i> การเข้าสู่ระบบ</h2>
+        <div id="auBms" hidden>
+          <div class="alert alert-success py-2 small"><i class="bi bi-window-stack"></i> <b>เข้าจาก HOSxP อัตโนมัติ</b> — ผู้ใช้เปิดระบบจากเมนูใน HOSxP โดยไม่ต้องกรอกรหัสผ่าน และรับเฉพาะ session ของสถานพยาบาลรหัส <b id="auHcode">-</b></div>
+          <label class="form-label">จำกัดเฉพาะตำแหน่ง (position ใน HOSxP) <span class="text-muted small">คั่นด้วย , · ว่าง = ทุกคนที่เปิดจาก HOSxP ได้</span></label>
+          <input class="form-control" id="au_pos" placeholder="เช่น พยาบาลวิชาชีพ, นักวิชาการสาธารณสุข">
+          <div class="small text-muted mt-1"><i class="bi bi-info-circle"></i> ตามหลัก PDPA ควรเปิดให้เฉพาะเจ้าหน้าที่ที่ทำงานติดตามผู้ป่วย</div>
+        </div>
+        <div id="auPw">
         <label class="form-check"><input class="form-check-input" type="checkbox" id="au_hosxp" checked>
           <span class="form-check-label"><b>ใช้บัญชีเจ้าหน้าที่ใน HOSxP</b> (ตาราง opduser — ชื่อผู้ใช้/รหัสผ่านเดียวกับโปรแกรม HOSxP)</span></label>
         <div class="row g-3 mt-1 ms-3" id="auHxBox">
@@ -163,8 +181,9 @@
           <div class="col-md-6"><label class="form-label">หรือเฉพาะ loginname <span class="text-muted small">คั่นด้วย ,</span></label><input class="form-control" id="au_users" placeholder="ว่าง = ไม่จำกัดรายคน"></div>
           <div class="col-12 small text-muted"><i class="bi bi-info-circle"></i> ตามหลัก PDPA ควรเปิดให้เฉพาะเจ้าหน้าที่ที่ทำงานติดตามผู้ป่วย</div>
         </div>
+        </div>
         <h3 class="mt-4">บัญชีผู้ดูแลระบบ (บัญชีสำรอง)</h3>
-        <p class="small text-muted">ใช้เข้าระบบได้แม้ HOSxP ติดต่อไม่ได้ · เพิ่มบัญชีภายหลังด้วย <code>npm run add-user</code></p>
+        <p class="small text-muted" id="adNote">ใช้เข้าระบบได้แม้ HOSxP ติดต่อไม่ได้ · เพิ่มบัญชีภายหลังด้วย <code>npm run add-user</code></p>
         <div class="row g-3">
           <div class="col-md-4"><label class="form-label">ชื่อผู้ใช้</label><input class="form-control" id="ad_user" value="admin" autocomplete="off"></div>
           <div class="col-md-8"><label class="form-label">ชื่อที่แสดง</label><input class="form-control" id="ad_name" value="ผู้ดูแลระบบ"></div>

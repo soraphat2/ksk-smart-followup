@@ -19,7 +19,13 @@ export const SETTINGS_FILE = path.join(CONFIG_DIR, 'settings.json');
 export const SITE_FILE = path.join(CONFIG_DIR, 'site.json');
 
 /* ====================== ชนิดข้อมูล ====================== */
-export interface DbConf { host: string; port: number; database: string; user: string; password: string }
+export interface DbConf {
+  host: string; port: number; database: string; user: string; password: string;
+  /** TLS: off = ไม่ใช้ · on = เข้ารหัส (ไม่ตรวจใบรับรอง เช่น MySQL 8 ในคลัสเตอร์ที่ใช้ใบรับรอง self-signed) · verify = เข้ารหัส + ตรวจใบรับรอง */
+  ssl?: 'off' | 'on' | 'verify';
+  /** ยอมให้ขอ RSA public key จาก server (MySQL 8 caching_sha2_password แบบไม่ใช้ TLS) — ใช้เมื่อเปิด TLS ไม่ได้เท่านั้น */
+  allowPublicKey?: boolean;
+}
 export type AuthMode = 'bms' | 'hosxp' | 'local';
 /** วิธีอ่านข้อมูล HOSxP: ต่อ MySQL ตรง หรือผ่าน BMS Session API (HOSxP ส่ง bms-session-id มาตอนเปิดระบบ) */
 export type HosSource = 'mysql' | 'bms';
@@ -216,6 +222,9 @@ function envOverrides(s: Settings): Settings {
     o[k].database = str(pre + 'NAME', o[k].database);
     o[k].user = str(pre + 'USER', o[k].user);
     o[k].password = process.env[pre + 'PASS'] !== undefined && E(pre + 'USER') !== undefined ? (process.env[pre + 'PASS'] ?? '') : o[k].password;
+    const ssl = E(pre + 'SSL');
+    if (ssl !== undefined) o[k].ssl = /^verify$/i.test(ssl) ? 'verify' : /^(1|true|on|yes)$/i.test(ssl) ? 'on' : 'off';
+    if (E(pre + 'ALLOW_PUBKEY') !== undefined) o[k].allowPublicKey = bool(pre + 'ALLOW_PUBKEY', false);
   }
   if (E('HOS_SOURCE')) o.hosxp.source = E('HOS_SOURCE') === 'bms' ? 'bms' : 'mysql';
   o.bms.pasteUrl = str('BMS_PASTE_URL', o.bms.pasteUrl);

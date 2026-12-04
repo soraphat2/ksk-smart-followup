@@ -34,6 +34,8 @@ function forceCharset(pool: Pool, names: string) {
 export function makePool(c: DbConf, kind: 'utf8' | 'tis620', limit = 5): Pool {
   const base: PoolOptions = { host: c.host, port: c.port, user: c.user, password: c.password, database: c.database,
     dateStrings: true, connectionLimit: limit, waitForConnections: true, connectTimeout: 10000 };
+  if (c.ssl === 'on' || c.ssl === 'verify') base.ssl = { rejectUnauthorized: c.ssl === 'verify' };
+  if (c.allowPublicKey) base.allowPublicKeyRetrieval = true;
   return kind === 'tis620'
     ? forceCharset(mysql.createPool({ ...base, charset: 'TIS620_THAI_CI', typeCast: tisCast }), 'tis620')
     : forceCharset(mysql.createPool({ ...base, charset: 'UTF8MB4_GENERAL_CI' }), 'utf8mb4');

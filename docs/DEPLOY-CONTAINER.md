@@ -27,6 +27,7 @@ FU_DB_PORT=3306
 FU_DB_NAME=ksk_followup
 FU_DB_USER=...
 FU_DB_PASS=...
+FU_DB_SSL=1                         # ฐาน MySQL 8 ของพอร์ทัล (caching_sha2_password) ต้องเชื่อมต่อแบบ TLS
 
 SITE_PRESET=khaosuankwang           # หรือ SITE_JSON=<JSON / base64>
 ```
@@ -52,6 +53,11 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 ดู log ของ pod จะมีบรรทัด `⚠ COOKIE_SECURE=1 แต่ระบบเห็นคำขอเป็น http ...` แล้วแก้อย่างใดอย่างหนึ่ง:
 - ตั้ง `TRUST_PROXY=true` (proxy หลายชั้น)
 - หรือ `COOKIE_SECURE=0` (cookie ยังเดินทางผ่าน https ตามปกติ แต่ไม่มีธง Secure)
+
+## ถ้า log ขึ้น "caching_sha2_password ... needs the server's RSA public key"
+
+ฐานเป็น MySQL 8 ที่ใช้ `caching_sha2_password` ให้ตั้ง `FU_DB_SSL=1` (เข้ารหัสการเชื่อมต่อด้วย TLS — แนะนำ)
+ถ้า server ไม่เปิด TLS ค่อยใช้ `FU_DB_ALLOW_PUBKEY=1` แทน (ขอ public key จาก server ภายในเครือข่ายคลัสเตอร์)
 
 ## บัญชีสำรองของผู้ดูแล
 

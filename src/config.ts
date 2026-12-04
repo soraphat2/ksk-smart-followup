@@ -160,6 +160,28 @@ function readJson<T>(file: string): Partial<T> | null {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (e) { throw new Error(`อ่านไฟล์ ${path.relative(ROOT, file)} ไม่ได้: ${e instanceof Error ? e.message : e}`); }
 }
+/**
+ * ค่าโรงพยาบาลจาก environment (ใช้บน container/คลัสเตอร์ที่ไฟล์ไม่ถาวร) — ทับ config/site.json
+ *  SITE_PRESET=khaosuankwang  → ใช้ config/examples/khaosuankwang.site.json
+ *  SITE_JSON={...}            → JSON ทั้งก้อน (หรือ base64 ของ JSON)
+ */
+function siteFromEnv(): Partial<Site> | null {
+  let out: Partial<Site> | null = null;
+  const preset = E('SITE_PRESET');
+  if (preset) {
+    if (!/^[A-Za-z0-9_-]{1,60}$/.test(preset)) throw new Error('SITE_PRESET ใช้ได้เฉพาะ a-z 0-9 _ -');
+    const f = path.join(CONFIG_DIR, 'examples', `${preset}.site.json`);
+    out = readJson<Site>(f);
+    if (!out) throw new Error(`ไม่พบไฟล์ ${path.relative(ROOT, f)} (SITE_PRESET=${preset})`);
+  }
+  const raw = E('SITE_JSON');
+  if (raw) {
+    const txt = raw.trim().startsWith('{') ? raw : Buffer.from(raw.trim(), 'base64').toString('utf8');
+    try { out = merge(out ?? {}, JSON.parse(txt)); }
+    catch (e) { throw new Error(`SITE_JSON ไม่ใช่ JSON ที่ถูกต้อง: ${e instanceof Error ? e.message : e}`); }
+  }
+  return out;
+}
 /** รวมค่าแบบลึก: ค่าใน b ทับ a (array ทับทั้งก้อน) */
 function merge<T>(a: T, b: unknown): T {
   if (b === undefined || b === null) return a;
@@ -272,7 +294,7 @@ export function applyConfig(settings: Settings, site: Site) {
 /** โหลดค่าจากไฟล์ + environment; โยน error เมื่อค่าไม่ครบ */
 export function loadConfig(): { settings: Settings; site: Site } {
   const settings = envOverrides(merge(defaultSettings(), readJson<Settings>(SETTINGS_FILE)));
-  const site = merge(defaultSite(), readJson<Site>(SITE_FILE));
+  const site = merge(merge(defaultSite(), readJson<Site>(SITE_FILE)), siteFromEnv());
   const err = validateSettings(settings);
   if (err.length) throw new Error('ค่าตั้งระบบไม่ครบ:\n  - ' + err.join('\n  - '));
   applyConfig(settings, site);

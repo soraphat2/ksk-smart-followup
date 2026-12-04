@@ -1,0 +1,11 @@
+.git
+node_modules
+dist
+.env
+.env.*
+!.env.example
+config/settings.json
+config/site.json
+config/SETUP_CODE.txt
+docs
+*.log

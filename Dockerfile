@@ -1,0 +1,26 @@
+# KSK Smart Follow-up — container image (BMS Developer Portal / Kubernetes / Docker)
+# ค่าตั้งทั้งหมดส่งผ่าน environment variables — ดู docs/DEPLOY-CONTAINER.md
+
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY tsconfig.json ./
+COPY src ./src
+RUN npm run build && npm prune --omit=dev
+
+FROM node:22-alpine
+ENV NODE_ENV=production TZ=Asia/Bangkok PORT=3000 HOST=0.0.0.0
+RUN apk add --no-cache tzdata
+WORKDIR /app
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/dist ./dist
+COPY --chown=node:node package.json ./
+COPY --chown=node:node views ./views
+COPY --chown=node:node public ./public
+COPY --chown=node:node data ./data
+COPY --chown=node:node config/examples ./config/examples
+USER node
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD wget -qO- http://127.0.0.1:3000/healthz || exit 1
+CMD ["node", "dist/server.js"]

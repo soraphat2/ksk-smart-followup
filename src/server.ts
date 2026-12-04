@@ -134,6 +134,7 @@ function buildSetupApp(onDone: () => Promise<void>): Express {
 /* ---------- เริ่มทำงาน ---------- */
 const outer = express();
 outer.disable('x-powered-by');
+outer.get('/healthz', (_req, res) => { res.type('text/plain').send('ok'); });   // สำหรับ liveness/readiness probe
 outer.use('/static', express.static(path.join(ROOT, 'public'), { maxAge: '1h', index: false }));
 let current: Express;
 outer.use((req, res, next) => current(req, res, next));

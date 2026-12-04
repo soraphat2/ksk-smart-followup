@@ -17,13 +17,13 @@ import { errMsg } from './util';
 const CDN = 'https://cdn.jsdelivr.net';
 
 /** ค่าพื้นฐานของทุกแอปย่อย */
-function baseApp(trustProxy: boolean, secure: boolean): Express {
+function baseApp(trustProxy: boolean | number, secure: boolean): Express {
   const app = express();
   app.set('query parser', 'extended');
   app.set('view engine', 'ejs');
   app.set('views', path.join(ROOT, 'views'));
   app.disable('x-powered-by');
-  if (trustProxy) app.set('trust proxy', 1);
+  if (trustProxy !== false) app.set('trust proxy', trustProxy === true ? true : trustProxy);
   app.use(helmet({
     contentSecurityPolicy: {
       useDefaults: true,
@@ -47,7 +47,9 @@ function baseApp(trustProxy: boolean, secure: boolean): Express {
 }
 
 /** ไม่ให้ bms-session-id หลุดลง log */
-const hideSid = (u: string) => u.replace(/(bms[-_]session[-_]id=)[^&]*/gi, '$1***');
+const hideSid = (u: string) => u.replace(/((?:bms[-_]session[-_]id|marketplace[-_]token|hxp_token)=)[^&]*/gi, '$1***');
+/** พารามิเตอร์ที่ HOSxP แนบมาตอนเปิด addon — ตัดออกจาก URL ทันที (token ห้ามค้างใน URL/ประวัติเบราว์เซอร์) */
+const LAUNCH_PARAMS = ['bms-session-id', 'marketplace_token', 'marketplace-token', 'hxp_token', 'vn', 'hn', 'an'];
 
 function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   console.error('[error]', req.method, hideSid(req.originalUrl), errMsg(err));
@@ -66,8 +68,18 @@ function buildMainApp(): Express {
     saveUninitialized: false,
     rolling: true,
     store: new MemoryStore({ checkPeriod: 60 * 60 * 1000 }),
+    proxy: cfg.trustProxy !== false ? true : undefined,   // อ่าน X-Forwarded-Proto เพื่อรู้ว่าเบราว์เซอร์ต่อแบบ https
     cookie: { httpOnly: true, sameSite: 'lax', secure: cfg.cookieSecure, maxAge: cfg.sessionHours * 3600 * 1000 },
   }));
+  // COOKIE_SECURE=1 แต่คำขอไม่ใช่ https → เบราว์เซอร์จะไม่ได้ cookie (login ไม่ได้ / CSRF ไม่ผ่าน) — แจ้งใน log ครั้งเดียว
+  let warned = false;
+  app.use((req, _res, next) => {
+    if (cfg.cookieSecure && !req.secure && !warned) {
+      warned = true;
+      console.warn(`⚠ COOKIE_SECURE=1 แต่ระบบเห็นคำขอเป็น ${req.protocol} (X-Forwarded-Proto=${req.get('x-forwarded-proto') ?? '-'}, TRUST_PROXY=${cfg.trustProxy}) — cookie session จะไม่ถูกส่ง: ${cfg.trustProxy === true ? 'proxy ส่ง X-Forwarded-Proto ไม่ใช่ https — ตั้ง COOKIE_SECURE=0' : 'ตั้ง TRUST_PROXY=true หรือ COOKIE_SECURE=0'}`);
+    }
+    next();
+  });
   app.use(express.urlencoded({ extended: false, limit: '20kb' }));
   app.use((req, res, next) => { res.locals.SITE = SITE; next(); });
   app.get('/setup', (_req, res) => res.redirect('login'));   // ตั้งค่าแล้ว: ปิดหน้าติดตั้ง
@@ -77,7 +89,7 @@ function buildMainApp(): Express {
     if (!bmsCfg.enabled || req.query['bms-session-id'] === undefined) return next();
     const u = new URL(req.originalUrl, 'http://x');
     const sid = u.searchParams.get('bms-session-id') ?? '';
-    u.searchParams.delete('bms-session-id');
+    for (const k of LAUNCH_PARAMS) u.searchParams.delete(k);   // launch token ไม่ใช้เป็น credential และไม่เก็บ
     const qs = u.searchParams.toString();
     bmsLimiter(req, res, () => { void loginWithBms(req, res, sid.trim(), './' + (qs ? '?' + qs : '')); });
   });
@@ -121,7 +133,8 @@ function buildMainApp(): Express {
 
 /* ---------- แอปติดตั้งครั้งแรก ---------- */
 function buildSetupApp(onDone: () => Promise<void>): Express {
-  const app = baseApp(process.env.TRUST_PROXY === '1', false);
+  const tp = process.env.TRUST_PROXY ?? '';
+  const app = baseApp(/^(true|all)$/i.test(tp) ? true : /^[1-9]\d*$/.test(tp) ? Number(tp) : false, false);
   app.use(express.json({ limit: '300kb' }));
   app.use((req, res, next) => { res.locals.SITE = defaultSite(); next(); });
   app.use(setupRouter(onDone));

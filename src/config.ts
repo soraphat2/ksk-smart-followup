@@ -37,7 +37,7 @@ export interface BmsConf {
   allowPositions: string[];
 }
 export interface Settings {
-  server: { port: number; host: string; sessionSecret: string; sessionHours: number; cookieSecure: boolean; trustProxy: boolean };
+  server: { port: number; host: string; sessionSecret: string; sessionHours: number; cookieSecure: boolean; trustProxy: boolean | number };
   /** source = mysql: ใช้ host/user ด้านล่าง · source = bms: อ่านผ่าน BMS API (host ว่างได้ ถ้ากรอกไว้จะใช้เป็นทางสำรองของบัญชีสำรอง) */
   hosxp: DbConf & { source: HosSource };
   bms: BmsConf;
@@ -111,7 +111,7 @@ export const CLINIC_PALETTE = ['#2f80ed', '#f59a3c', '#8b5cf6', '#14b8a6', '#e54
 
 export let SETTINGS: Settings = defaultSettings();
 export let SITE: Site = defaultSite();
-export let cfg = { port: 3000, host: '0.0.0.0', sessionSecret: '', sessionHours: 8, cookieSecure: false, trustProxy: false,
+export let cfg = { port: 3000, host: '0.0.0.0', sessionSecret: '', sessionHours: 8, cookieSecure: false, trustProxy: false as boolean | number,
   hos: SETTINGS.hosxp as DbConf, fu: SETTINGS.followup as DbConf };
 export let fuCfg = { prefix: '', autoCreate: true };
 export let authCfg = SETTINGS.auth;
@@ -207,7 +207,9 @@ function envOverrides(s: Settings): Settings {
   o.server.sessionSecret = str('SESSION_SECRET', o.server.sessionSecret);
   o.server.sessionHours = num('SESSION_HOURS', o.server.sessionHours);
   o.server.cookieSecure = bool('COOKIE_SECURE', o.server.cookieSecure);
-  o.server.trustProxy = bool('TRUST_PROXY', o.server.trustProxy);
+  // TRUST_PROXY: 0 = ไม่มี proxy · 1,2,... = จำนวนชั้นของ proxy ข้างหน้า · true = เชื่อทุกชั้น (ใช้เมื่อเข้าถึงแอปได้ทาง proxy เท่านั้น เช่น Kubernetes ingress)
+  const tp = E('TRUST_PROXY');
+  if (tp !== undefined) o.server.trustProxy = /^(true|all)$/i.test(tp) ? true : /^\d+$/.test(tp) ? (Number(tp) === 0 ? false : Number(tp)) : false;
   for (const [k, pre] of [['hosxp', 'HOS_DB_'], ['followup', 'FU_DB_']] as const) {
     o[k].host = str(pre + 'HOST', o[k].host);
     o[k].port = num(pre + 'PORT', o[k].port);

@@ -102,13 +102,13 @@ export type ValueType = string;
 export interface BmsParam { value: unknown; value_type: ValueType }
 
 /**
- * ชนิด value_type ของพารามิเตอร์ — เอกสารหลักยืนยันแล้วว่ามี "date"
- * ชื่อชนิดอื่นอ้างอิง 02-data-types.md (ถ้าไฟล์นั้นใช้ชื่อต่างไป แก้ที่ฟังก์ชันนี้จุดเดียว)
+ * ชนิด value_type ของพารามิเตอร์ (คู่มือ BMS Session API: string, text, integer, float, date, time, datetime)
  */
 export function valueTypeOf(v: unknown): ValueType {
   if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'float';
-  if (typeof v === 'boolean') return 'boolean';
+  if (typeof v === 'boolean') return 'integer';
   if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return 'date';
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/.test(v)) return 'datetime';
   return 'string';
 }
 
@@ -145,6 +145,9 @@ function normRow(r: Record<string, unknown>) {
   }
   return r;
 }
+
+/** ตารางที่ /api/sql ไม่อนุญาต (คู่มือ BMS: Data types and error codes) */
+export const BMS_BLACKLIST = ['opduser', 'opdconfig', 'sys_var', 'user_var', 'user_jwt'];
 
 export async function bmsSql(s: Pick<BmsSession, 'url' | 'token'>, sql: string, params: Record<string, BmsParam> = {},
   conf: Pick<BmsConf, 'app' | 'timeoutMs'> = bmsCfg): Promise<Record<string, unknown>[]> {

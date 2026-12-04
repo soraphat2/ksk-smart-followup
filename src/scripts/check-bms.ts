@@ -14,7 +14,7 @@ import { APPT_SQL, VISIT_SQL } from '../appt';
 import { addDays, errMsg, todayYmd } from '../util';
 
 const TABLES = ['oapp', 'ovst', 'clinic_visit', 'clinic', 'patient', 'opdscreen', 'lab_head', 'lab_order', 'lab_items',
-  'ovstdiag', 'opitemrece', 'drugitems', 'thaiaddress', 'patient_line_token', 'patient_relation_address', 'opdconfig'];
+  'ovstdiag', 'opitemrece', 'drugitems', 'thaiaddress', 'patient_line_token', 'patient_relation_address'];   // opdconfig อยู่ในรายการต้องห้ามของ API
 
 async function main() {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });

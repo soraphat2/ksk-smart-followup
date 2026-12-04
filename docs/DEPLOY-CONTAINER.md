@@ -20,7 +20,7 @@ BMS_HOSPITAL_CODE=12345            # รหัสสถานพยาบาล 
 AUTH_MODE=bms,local
 SESSION_SECRET=<สุ่มยาว 64 ตัวขึ้นไป>
 COOKIE_SECURE=1                     # เปิดผ่าน https
-TRUST_PROXY=1                       # อยู่หลัง ingress
+TRUST_PROXY=true                    # อยู่หลัง ingress (เข้าถึง pod ได้ทาง ingress เท่านั้น)
 
 FU_DB_HOST=...
 FU_DB_PORT=3306
@@ -45,6 +45,13 @@ node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 # แปลงไฟล์เป็น base64 (Windows PowerShell)
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("site.json"))
 ```
+
+## ถ้า login แล้วขึ้น "คำขอไม่ถูกต้อง (CSRF)"
+
+เบราว์เซอร์ไม่ได้รับ cookie ของ session เพราะ `COOKIE_SECURE=1` แต่ระบบมองไม่เห็นว่าคำขอมาทาง https
+ดู log ของ pod จะมีบรรทัด `⚠ COOKIE_SECURE=1 แต่ระบบเห็นคำขอเป็น http ...` แล้วแก้อย่างใดอย่างหนึ่ง:
+- ตั้ง `TRUST_PROXY=true` (proxy หลายชั้น)
+- หรือ `COOKIE_SECURE=0` (cookie ยังเดินทางผ่าน https ตามปกติ แต่ไม่มีธง Secure)
 
 ## บัญชีสำรองของผู้ดูแล
 

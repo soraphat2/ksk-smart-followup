@@ -15,7 +15,7 @@ import {
   setupBmsConf, CLINIC_PALETTE, CONFIG_DIR, DbConf, DEFAULT_LABS, defaultSettings, defaultSite, newSecret, saveConfig, Settings, Site, validateSettings,
 } from './config';
 import { checkFuTables, createFuTables, FU_TABLE_DDL, makePool, q as mq, tableNames } from './db';
-import { BmsError, BmsExpired, BmsSession, openSession, validSessionId } from './bms';
+import { BMS_BLACKLIST, BmsError, BmsExpired, BmsSession, openSession, validSessionId } from './bms';
 import { bmsSrc, HosSrc } from './hossrc';
 import { errMsg } from './util';
 
@@ -137,14 +137,14 @@ export function setupRouter(onDone: () => Promise<void>): Router {
   r.post('/setup/api/test-hosxp', wrap(async req => withSrc(req.body, async (src, info) => {
     const tables = [];
     for (const [t, required, use] of HOSXP_TABLES) {
-      if (t === 'opduser' && src.kind === 'bms') continue;   // โหมด BMS ไม่ใช้ opduser (login ผ่าน session ของ HOSxP)
+      if (src.kind === 'bms' && BMS_BLACKLIST.includes(t)) continue;   // ตารางต้องห้ามของ BMS API (opduser, opdconfig ...)
       try { await src.q(`SELECT 1 AS x FROM ${t} LIMIT 1`); tables.push({ t, required, use, ok: true }); }
       catch (e) { if (e instanceof BmsExpired) throw e; tables.push({ t, required, use, ok: false, error: explain(e) }); }
     }
     const out: any = { clinics: [], labItems: [], hospital: null };
     try { out.clinics = (await src.q('SELECT clinic, name FROM clinic ORDER BY clinic', [], true)).map(x => [String(x.clinic), String(x.name ?? '').trim()]); } catch { /* */ }
     try { out.labItems = (await src.q('SELECT lab_items_code, lab_items_name FROM lab_items ORDER BY lab_items_name LIMIT 5000', [], true)).map(x => [String(x.lab_items_code), String(x.lab_items_name ?? '').trim()]); } catch { /* */ }
-    try { const h = (await src.q('SELECT hospitalname, hospitalcode FROM opdconfig LIMIT 1', [], true))[0]; if (h) out.hospital = { name: String(h.hospitalname ?? '').trim(), code: String(h.hospitalcode ?? '').trim() }; } catch { /* */ }
+    if (src.kind === 'mysql') try { const h = (await src.q('SELECT hospitalname, hospitalcode FROM opdconfig LIMIT 1', [], true))[0]; if (h) out.hospital = { name: String(h.hospitalname ?? '').trim(), code: String(h.hospitalcode ?? '').trim() }; } catch { /* */ }
     if (info.hospcode && !out.hospital?.code) out.hospital = { name: out.hospital?.name ?? '', code: info.hospcode };
     const missing = tables.filter(t => t.required && !t.ok);
     return { ok: missing.length === 0, source: src.kind, ...info, tables, ...out, missing: missing.map(t => t.t) };

@@ -105,10 +105,10 @@ export function upsertSql(kind: FuKind, table: string, cols: string[], keys: str
 export let hos: Pool;
 export let hosTis: Pool;
 export let fu: FuDb;
-export let T = { followup: '', geo: '', users: '', log: '', site: '' };
+export let T = { followup: '', geo: '', users: '', log: '', site: '', admin: '' };
 export const tableNames = (prefix: string, kind: FuKind = 'mysql') => {
   const qt = (n: string) => (kind === 'pg' ? `"${prefix}${n}"` : '`' + prefix + n + '`');
-  return { followup: qt('missed_appt_followup'), geo: qt('rpst_geo'), users: qt('app_users'), log: qt('access_log'), site: qt('site_config') };
+  return { followup: qt('missed_appt_followup'), geo: qt('rpst_geo'), users: qt('app_users'), log: qt('access_log'), site: qt('site_config'), admin: qt('site_admin') };
 };
 
 /** สร้างการเชื่อมต่อตามค่าตั้งปัจจุบัน (เรียกหลัง loadConfig/applyConfig) */
@@ -178,6 +178,13 @@ export const FU_TABLE_DDL_PG = (t: ReturnType<typeof tableNames>, prefix: string
         source VARCHAR(10) NOT NULL DEFAULT 'manual',
         updated_by VARCHAR(50) NULL,
         updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP)`] },
+    { key: 'admin', name: t.admin, label: 'ผู้ดูแลระบบรายโรงพยาบาล', sql: [`CREATE TABLE IF NOT EXISTS ${t.admin} (
+        hospcode VARCHAR(10) NOT NULL,
+        user_key VARCHAR(60) NOT NULL,
+        display_name VARCHAR(120) NULL,
+        added_by VARCHAR(50) NULL,
+        added_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (hospcode, user_key))`] },
   ];
 };
 
@@ -231,6 +238,14 @@ export const FU_TABLE_DDL = (t: ReturnType<typeof tableNames>) => [
       updated_by VARCHAR(50) NULL,
       updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4` },
+  { key: 'admin', name: t.admin, label: 'ผู้ดูแลระบบรายโรงพยาบาล', sql: `CREATE TABLE IF NOT EXISTS ${t.admin} (
+      hospcode VARCHAR(10) NOT NULL,
+      user_key VARCHAR(60) NOT NULL,
+      display_name VARCHAR(120) NULL,
+      added_by VARCHAR(50) NULL,
+      added_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (hospcode, user_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4` },
 ];
 
 /**
@@ -280,7 +295,8 @@ export async function createFuTables(pool: Pool | FuDb, prefix: string, legacyHo
 /** ตรวจว่าตารางครบและใช้งานได้ (กรณีไม่ให้ระบบสร้างตารางเอง) */
 export async function checkFuTables(pool: Pool | FuDb, prefix: string) {
   const t = tableNames(prefix, (pool as FuDb).kind === 'pg' ? 'pg' : 'mysql');
-  for (const name of Object.values(t)) await pool.query(`SELECT 1 FROM ${name} LIMIT 1`);
+  // site_admin เป็นตารางใหม่ (v2.4) — ถ้าไม่มี ระบบยังทำงานได้ (ใช้ผู้ดูแลจาก SITE_ADMINS / บัญชีสำรอง)
+  for (const [k, name] of Object.entries(t)) if (k !== 'admin') await pool.query(`SELECT 1 FROM ${name} LIMIT 1`);
   await pool.query(`SELECT created_by, hospcode FROM ${t.followup} LIMIT 1`);
   await pool.query(`SELECT hospcode FROM ${t.geo} LIMIT 1`);
   await pool.query(`SELECT hospcode FROM ${t.log} LIMIT 1`);

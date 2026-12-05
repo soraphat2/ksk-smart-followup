@@ -80,7 +80,7 @@ export type ReportResult =
   | { kind: 'html'; vm: Record<string, unknown> }
   | { kind: 'csv'; filename: string; body: string; action: string };
 
-export async function buildReport(src: HosSrc, query: Record<string, unknown>, user: { username: string; name: string }, csrf: string): Promise<ReportResult> {
+export async function buildReport(src: HosSrc, query: Record<string, unknown>, user: { username: string; name: string; role?: string }, csrf: string): Promise<ReportResult> {
   const { CLINICS, FU_METHODS, FU_RESULTS, FU_TARGET, HT_CLINIC, HT_DRUGS, HT_ICD, RISK_LABS, RPST_UNITS, SITE, hospcode } = sc();
   const P = parseParams(query);
   const { grace, wantEarly, wantLate, wantNo, start, end } = P;
@@ -476,6 +476,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
 
   const boot = {
     csrf,
+    me: user.username, isAdmin: user.role === 'admin',
     chart: { labels, datasets },
     donut: { total: tot.n_app, data: [tot.ontime, tot.early, tot.late, tot.noshow, tot.pending] },
     FU: { target: FU_TARGET, fy, ready: fuSt.ready, methods: FU_METHODS, results: FU_RESULTS },

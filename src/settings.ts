@@ -2,8 +2,7 @@
  * หน้า "ตั้งค่าโรงพยาบาล" — แต่ละโรงพยาบาลแก้ค่าของตัวเอง (คลินิก, LAB, ยาความดัน, พื้นที่, การติดตาม)
  * เก็บในตาราง site_config แยกตาม hospcode (รหัสจาก session ที่ตรวจกับ hosxp.net แล้ว)
  *
- * สิทธิ์แก้ไข: SITE_ADMIN_POSITIONS (ตำแหน่งใน HOSxP คั่นด้วย ,) — ว่าง = ผู้ใช้ HOSxP ทุกคนของโรงพยาบาลนั้น
- *             โหมดโรงพยาบาลเดียว (MySQL ตรง): บัญชีสำรองของผู้ดูแล (local) เท่านั้น
+ * สิทธิ์แก้ไข: เฉพาะ "ผู้ดูแล" ของโรงพยาบาลนั้น (ดู src/roles.ts) — ผู้ใช้งานทั่วไปดูได้อย่างเดียว
  */
 import express, { Request, Router } from 'express';
 import { CLINIC_PALETTE, DEFAULT_LABS, RISK_VITALS, sc, Site } from './config';
@@ -13,17 +12,9 @@ import { srcFor } from './hossrc';
 import { detectSite, isMulti, saveSite } from './sites';
 import { errMsg, safeJson } from './util';
 import { BmsError, BmsExpired } from './bms';
+import { addAdmin, canClaim, claimAdmin, envAdminCount, isAdmin, listAdmins, recentUsers, removeAdmin, userKey } from './roles';
 
-const adminPositions = () => (process.env.SITE_ADMIN_POSITIONS ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
-
-export function canEditSite(req: Request): boolean {
-  const u = req.session.user;
-  if (!u) return false;
-  if (!isMulti()) return u.source === 'local';
-  if (u.source !== 'bms' || !req.session.bms) return false;
-  const ap = adminPositions();
-  return !ap.length || ap.includes(req.session.bms.position.trim().toLowerCase());
-}
+export const canEditSite = (req: Request) => isAdmin(req);
 
 /* ---------- ตรวจและทำความสะอาดค่าที่ส่งมาจากหน้าเว็บ ---------- */
 class Bad extends Error {}
@@ -108,13 +99,49 @@ export function settingsRouter(): Router {
     return res.status(500).json({ error: 'เกิดข้อผิดพลาด: ' + errMsg(e) });
   };
 
-  r.get('/settings', (req, res) => {
-    const ctx = sc();
-    res.render('settings', {
-      SITE: ctx.SITE, hospcode: ctx.hospcode, auto: ctx.auto, canEdit: canEditSite(req), multi: isMulti(),
-      user: req.session.user, csrf: csrfToken(req),
-      bootJson: safeJson({ site: ctx.SITE, labKeys: Object.keys(DEFAULT_LABS), vitals: Object.keys(RISK_VITALS), canEdit: canEditSite(req), csrf: csrfToken(req) }),
-    });
+  r.get('/settings', async (req, res, next) => {
+    try {
+      const ctx = sc(), canEdit = canEditSite(req);
+      const admins = await listAdmins(ctx.hospcode);
+      const claim = !canEdit && await canClaim(req);
+      const known = new Set(admins.map(a => a.user_key));
+      const candidates = canEdit ? (await recentUsers(ctx.hospcode)).filter(u => !known.has(u.key)) : [];
+      res.render('settings', {
+        SITE: ctx.SITE, hospcode: ctx.hospcode, auto: ctx.auto, canEdit, multi: isMulti(),
+        user: req.session.user, csrf: csrfToken(req), canClaim: claim, admins, myKey: userKey(req), envAdmins: envAdminCount(ctx.hospcode),
+        bootJson: safeJson({ site: ctx.SITE, labKeys: Object.keys(DEFAULT_LABS), vitals: Object.keys(RISK_VITALS), canEdit, csrf: csrfToken(req), candidates }),
+      });
+    } catch (e) { next(e); }
+  });
+
+  /* ---------- ผู้ดูแลระบบของโรงพยาบาล ---------- */
+  const KEY_RE = /^(dr|bms|hosxp):.{1,57}$/;
+  r.post('/api/site/admin/claim', async (req, res) => {
+    try {
+      if (!(await claimAdmin(req))) return res.status(403).json({ error: 'โรงพยาบาลนี้มีผู้ดูแลระบบแล้ว — กรุณาติดต่อผู้ดูแลให้เพิ่มสิทธิ์' });
+      return res.json({ ok: true });
+    } catch (e) { return failJson(res, e, 'admin_claim'); }
+  });
+  r.post('/api/site/admin/add', express.json({ limit: '4kb' }), async (req, res) => {
+    if (!canEditSite(req)) return deny(res);
+    try {
+      const key = S((req.body as any)?.key, 60), name = S((req.body as any)?.name, 120);
+      if (!KEY_RE.test(key)) throw new Bad('รหัสผู้ใช้ไม่ถูกต้อง');
+      await addAdmin(req, key, name || key);
+      return res.json({ ok: true, admins: await listAdmins(sc().hospcode) });
+    } catch (e) { return failJson(res, e, 'admin_add'); }
+  });
+  r.post('/api/site/admin/remove', express.json({ limit: '4kb' }), async (req, res) => {
+    if (!canEditSite(req)) return deny(res);
+    try {
+      const key = S((req.body as any)?.key, 60), hc = sc().hospcode;
+      const list = await listAdmins(hc);
+      if (!list.some(a => a.user_key === key)) throw new Bad('ไม่พบผู้ดูแลรายนี้');
+      // กันโรงพยาบาลไม่มีผู้ดูแลเหลือ (ถ้าเหลือ 0 คนใดก็ขอสิทธิ์ใหม่ได้)
+      if (list.length === 1 && !envAdminCount(hc)) throw new Bad('ต้องมีผู้ดูแลอย่างน้อย 1 คน — เพิ่มผู้ดูแลคนใหม่ก่อน แล้วจึงลบรายนี้');
+      await removeAdmin(req, key);
+      return res.json({ ok: true, admins: await listAdmins(hc) });
+    } catch (e) { return failJson(res, e, 'admin_remove'); }
   });
 
   /** รายการจาก HOSxP ของโรงพยาบาลนี้ (ใช้เลือกในหน้าตั้งค่า) */
@@ -129,6 +156,7 @@ export function settingsRouter(): Router {
   });
 
   r.get('/api/site/drugs', async (req, res) => {
+    if (!canEditSite(req)) return deny(res);
     try {
       const kw = S(req.query.q, 40);
       if (kw.length < 2) return res.json({ items: [] });

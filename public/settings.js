@@ -179,6 +179,29 @@
     try { const d = await api('api/site/detect', { method: 'POST', body: '{}' }); fill(d.site); msg('เติมค่าที่เดาแล้ว — ตรวจแล้วกด "บันทึก"', 'warning'); }
     catch (e) { msg(esc(e.message), 'danger'); }
   });
+  /* ---------- ผู้ดูแลระบบ ---------- */
+  $('claimBtn')?.addEventListener('click', async () => {
+    if (!confirm('ตั้งบัญชีนี้เป็นผู้ดูแลระบบคนแรกของโรงพยาบาลนี้?\n(บันทึกลง log — ผู้ดูแลเพิ่มผู้ดูแลคนอื่นได้ภายหลัง)')) return;
+    try { await api('api/site/admin/claim', { method: 'POST', body: '{}' }); location.reload(); }
+    catch (e) { alert(e.message); }
+  });
+  const pick = $('adminPick');
+  if (pick) pick.insertAdjacentHTML('beforeend', (B.candidates || []).map(u =>
+    `<option value="${esc(u.key)}" data-n="${esc(u.username)}">${esc(u.username)} — เข้าล่าสุด ${esc(String(u.last).slice(0, 10))}</option>`).join(''));
+  const adminMsg = (t, k = 'danger') => { const m = $('adminMsg'); if (m) { m.className = 'small mt-1 text-' + k; m.textContent = t; } };
+  $('adminAdd')?.addEventListener('click', async () => {
+    const o = pick.selectedOptions[0];
+    if (!o || !o.value) return adminMsg('เลือกผู้ใช้ก่อน');
+    try { await api('api/site/admin/add', { method: 'POST', body: JSON.stringify({ key: o.value, name: o.dataset.n }) }); location.reload(); }
+    catch (e) { adminMsg(e.message); }
+  });
+  $('adminRows')?.addEventListener('click', async e => {
+    const b = e.target.closest('[data-admin-del]'); if (!b) return;
+    if (!confirm('ลบสิทธิ์ผู้ดูแลของ ' + b.dataset.adminDel + ' ?')) return;
+    try { await api('api/site/admin/remove', { method: 'POST', body: JSON.stringify({ key: b.dataset.adminDel }) }); location.reload(); }
+    catch (err) { adminMsg(err.message); }
+  });
+
   // รายการคลินิก/LAB จาก HOSxP (โหลดทีหลัง เพื่อให้หน้าเปิดเร็ว)
   api('api/site/lists').then(d => {
     hxClinics = d.clinics; hxLabs = new Map(d.labs);

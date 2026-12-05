@@ -6,6 +6,7 @@ import { NeedBmsSession, srcFor } from './hossrc';
 import { BmsError, BmsExpired } from './bms';
 import { parseParams } from './params';
 import { apptStatus, fetchAppts, matchVisits, VISIT_SQL, visitMap } from './appt';
+import { denyJson, isAdmin } from './roles';
 import { ageYears, errMsg, str, todayYmd, toInt, validDate } from './util';
 
 export const api = Router();
@@ -36,11 +37,13 @@ async function fuList(hn: string, fy: number) {
 }
 
 /* ---------- รายละเอียดผู้ป่วยรายคน ---------- */
-api.get('/detail', async (req, res) => {
+/* ส่ง HN ใน body ของ POST (ไม่อยู่ใน URL → ไม่ติดใน log ของ proxy/เซิร์ฟเวอร์ และประวัติเบราว์เซอร์) */
+api.post('/detail', async (req, res) => {
   try {
     const { HT_CLINIC, HT_DRUGS, HT_ICD, RISK_LABS } = sc();
-    const hn = needHn(req.query.hn);
-    const P = parseParams(req.query as Record<string, unknown>);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const hn = needHn(b.hn);
+    const P = parseParams(b);
     const { grace, start, end, fy } = P;
     const user = req.session.user!;
     await logAccess(user.username, 'view_patient', hn, `fy=${fy}`, ip(req));
@@ -52,7 +55,7 @@ api.get('/detail', async (req, res) => {
     out.fu_ready = fuSt.ready;
 
     // ตรวจเงื่อนไขคลินิกความดัน (ตั้งใน site.json → htCheck): คนที่มาก่อนนัด ต้องมีรหัสวินิจฉัยที่กำหนด (หลัก/ร่วม) + ได้รับยาที่กำหนดอย่างน้อย 1 ตัว
-    if (str(req.query.ht) === '1' && HT_CLINIC && Object.keys(HT_DRUGS).length) {
+    if (str(b.ht) === '1' && HT_CLINIC && Object.keys(HT_DRUGS).length) {
       const today = todayYmd();
       const ar = (await fetchAppts(src, [[HT_CLINIC], start, end, hn], true)).sort((x, y) => (x.nextdate < y.nextdate ? -1 : x.nextdate > y.nextdate ? 1 : 0));
       const minApp = ar.reduce((m, r) => (r.appdate < m ? r.appdate : m), start);
@@ -228,7 +231,12 @@ api.post('/followup/del', async (req, res) => {
     const hn = needHn(b.hn), fy = postFy(b.fy), id = toInt(b.id);
     const user = req.session.user!;
     const hc = curHosp();
-    const old = await q(fu, `SELECT followup_date, method, result FROM ${T.followup} WHERE hospcode = ? AND id = ? AND hn = ? AND fy = ?`, [hc, id, hn, fy]);
+    const old = await q(fu, `SELECT followup_date, method, result, created_by FROM ${T.followup} WHERE hospcode = ? AND id = ? AND hn = ? AND fy = ?`, [hc, id, hn, fy]);
+    // ผู้ใช้งานลบได้เฉพาะบันทึกของตัวเอง ผู้ดูแลลบได้ทุกรายการ
+    if (old[0] && !isAdmin(req) && String(old[0].created_by ?? '') !== user.username) {
+      void logAccess(user.username, 'followup_del_denied', hn, `id=${id}`, ip(req));
+      return void denyJson(res, 'ลบได้เฉพาะบันทึกที่ตัวเองบันทึก (ผู้ดูแลระบบลบได้ทุกรายการ)');
+    }
     await fu.query(`DELETE FROM ${T.followup} WHERE hospcode = ? AND id = ? AND hn = ? AND fy = ?`, [hc, id, hn, fy]);
     if (old[0]) await logAccess(user.username, 'followup_del', hn, `id=${id} ${old[0].followup_date} ${old[0].method} ${old[0].result}`, ip(req));
     res.json({ ok: true, followups: await fuList(hn, fy) });
@@ -237,6 +245,7 @@ api.post('/followup/del', async (req, res) => {
 
 /* ---------- พิกัดหมุด รพ.สต. ---------- */
 api.post('/rpstgeo', async (req, res) => {
+  if (!isAdmin(req)) return void denyJson(res);   // ปักหมุด = ค่าตั้งของโรงพยาบาล → ผู้ดูแลเท่านั้น
   try {
     const st = await ensureFu();
     if (!st.ready) throw new BadRequest('ยังเชื่อมฐานข้อมูลบันทึกพิกัดไม่ได้');

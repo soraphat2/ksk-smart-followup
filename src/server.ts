@@ -1,4 +1,5 @@
 import './tz';
+import fs from 'fs';
 import path from 'node:path';
 import express, { Express, NextFunction, Request, Response } from 'express';
 import session from 'express-session';
@@ -6,6 +7,7 @@ import createMemoryStore from 'memorystore';
 import helmet from 'helmet';
 import { bmsCfg, cfg, DEFAULT_CTX, defaultSite, isConfigured, loadConfig, ROOT, sc, SITE, siteStore } from './config';
 import { ctxFor, isMulti } from './sites';
+import { attachRole } from './roles';
 import { settingsRouter } from './settings';
 import { ensureFu, initDb, logAccess } from './db';
 import { auth, bmsLimiter, checkCsrf, csrfToken, loginWithBms, requireLogin } from './auth';
@@ -19,12 +21,14 @@ import { errMsg } from './util';
 const CDN = 'https://cdn.jsdelivr.net';
 
 /** ค่าพื้นฐานของทุกแอปย่อย */
+const ASSET_V = (() => { try { return String(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version); } catch { return '0'; } })();
 function baseApp(trustProxy: boolean | number, secure: boolean): Express {
   const app = express();
   app.set('query parser', 'extended');
   app.set('view engine', 'ejs');
   app.set('views', path.join(ROOT, 'views'));
   app.disable('x-powered-by');
+  app.locals.V = ASSET_V;   // ต่อท้ายไฟล์ static (?v=) ให้เบราว์เซอร์โหลดไฟล์ใหม่ทุกครั้งที่อัปเดตเวอร์ชัน
   if (trustProxy !== false) app.set('trust proxy', trustProxy === true ? true : trustProxy);
   app.use(helmet({
     contentSecurityPolicy: {
@@ -127,6 +131,7 @@ function buildMainApp(): Express {
       siteStore.run(ctx, () => next());
     } catch (e) { bmsFail(req, res, next, e); }
   });
+  app.use(attachRole);   // บทบาท: ผู้ดูแล / ผู้ใช้งาน (src/roles.ts)
   app.use(checkCsrf);
   app.use('/api', api);
   app.use(settingsRouter());
@@ -138,7 +143,7 @@ function buildMainApp(): Express {
           message: 'ยังไม่มีคลินิกหลักของโรงพยาบาลนี้ — ไปที่หน้า "ตั้งค่าโรงพยาบาล" เพื่อเลือกคลินิก', csrf: csrfToken(req), settingsLink: true });
       }
       const user = req.session.user!;
-      const r = await buildReport(srcFor(req), req.query as Record<string, unknown>, user, csrfToken(req));
+      const r = await buildReport(srcFor(req), req.query as Record<string, unknown>, { ...user, role: req.role }, csrfToken(req));
       if (r.kind === 'csv') {
         await logAccess(user.username, r.action, null, req.originalUrl.slice(0, 255), req.ip);
         res.set('Content-Type', 'text/csv; charset=UTF-8');

@@ -97,7 +97,9 @@ function fuSection(list, ready) {
       <td class="text-center"><span class="rs ${rsCls(f.result)}">${esc(f.result)}</span></td>
       <td class="text-center text-nowrap">${f.new_appt_date ? esc(thD(f.new_appt_date)) : '-'}</td>
       <td class="text-center">${esc(f.staff || '-')}${f.created_by ? `<div class="small text-muted">บันทึกโดย ${esc(f.created_by)}</div>` : ''}</td><td>${esc(f.note || '')}</td>
-      <td class="text-center"><button class="btn btn-sm btn-danger py-0 px-2" title="ลบ" data-fu-del="${esc(f.id)}"><i class="bi bi-trash3"></i></button></td></tr>`).join('');
+      <td class="text-center">${BOOT.isAdmin || f.created_by === BOOT.me
+        ? `<button class="btn btn-sm btn-danger py-0 px-2" title="ลบ" data-fu-del="${esc(f.id)}"><i class="bi bi-trash3"></i></button>`
+        : '<i class="bi bi-lock text-muted" title="ลบได้เฉพาะผู้บันทึกหรือผู้ดูแลระบบ"></i>'}</td></tr>`).join('');
   return `<div class="mp">
     <div class="mp-h mp-blue"><i class="bi bi-clipboard2-check"></i> การติดตามนัด
       <span class="badge-fu ${pct >= 100 ? 'full' : ''}">${done}/${FU.target} ครั้ง · ${pct.toFixed(2)}%</span>
@@ -269,9 +271,10 @@ document.querySelector('#tbl tbody').addEventListener('click', async e => {
   try {
     curRow = row;
     const qs = new URLSearchParams(location.search);   // ส่งตัวกรองปัจจุบัน (ช่วงวันที่/เกณฑ์วัน) ไปด้วย
-    qs.delete('export');
-    qs.set('hn', row.hn); qs.set('fy', FU.fy); qs.set('ht', BOOT.htAbbr && row.clinic === BOOT.htAbbr ? '1' : '0');
-    const d = await api('api/detail?' + qs.toString());
+    const form = new URLSearchParams();
+    for (const k of ['grace', 'd1', 'd2']) if (qs.has(k)) form.set(k, qs.get(k));
+    form.set('hn', row.hn); form.set('fy', FU.fy); form.set('ht', BOOT.htAbbr && row.clinic === BOOT.htAbbr ? '1' : '0');
+    const d = await api('api/detail', { method: 'POST', body: form });   // HN ส่งใน body ไม่อยู่ใน URL
     body.innerHTML = renderDetail(d, row);
   } catch (err) {
     body.innerHTML = '<div class="alert alert-danger">โหลดข้อมูลไม่สำเร็จ: ' + esc(err.message) + '</div>';
@@ -477,8 +480,51 @@ $('mapModal').addEventListener('shown.bs.modal', rpInit);
 /* ===== ตารางรายชื่อ: กรอง + แบ่งหน้า ===== */
 const PAGE_SIZE = 20;
 let fuMode = 'all', page = 1;
-const allRows = [...document.querySelectorAll('#tbl tbody tr.clickable')].map(tr => (
-  { tr, txt: tr.textContent.toLowerCase(), fu: parseInt(tr.dataset.fu || '0', 10) }));
+let allRows = [...document.querySelectorAll('#tbl tbody tr.clickable')].map((tr, i) => (
+  { tr, i, txt: tr.textContent.toLowerCase(), fu: parseInt(tr.dataset.fu || '0', 10) }));
+const origRows = allRows.slice();
+
+/* ===== เรียงตามคอลัมน์ (คลิกหัวตาราง: น้อย→มาก → มาก→น้อย → ลำดับเดิม) ===== */
+const SORT_KEY = {
+  clinic: r => r.tr.dataset.clinic, hn: r => r.tr.dataset.hn, name: r => r.tr.dataset.name,
+  early: r => +r.tr.dataset.early, late: r => +r.tr.dataset.late, noshow: r => +r.tr.dataset.noshow, fu: r => r.fu,
+  first: r => r.tr.dataset.first, last: r => r.tr.dataset.last, lv: r => r.tr.dataset.lv,
+};
+const thColl = new Intl.Collator('th', { numeric: true, sensitivity: 'base' });
+let sortBy = '', sortDir = 0;
+function cmpVal(a, b) {
+  const ea = a === '' || a === undefined || a === null, eb = b === '' || b === undefined || b === null;
+  if (ea || eb) return ea === eb ? 0 : ea ? 1 : -1;            // ค่าว่างไว้ท้ายเสมอ
+  return typeof a === 'number' && typeof b === 'number' ? a - b : thColl.compare(String(a), String(b));
+}
+function applySort() {
+  if (!sortDir) allRows = origRows.slice();
+  else {
+    const f = SORT_KEY[sortBy];
+    allRows = origRows.slice().sort((x, y) => {
+      const vx = f(x), vy = f(y), ex = vx === '' , ey = vy === '';
+      if (ex || ey) return ex === ey ? x.i - y.i : ex ? 1 : -1;
+      return (cmpVal(vx, vy) * sortDir) || x.i - y.i;
+    });
+  }
+  const tb = document.querySelector('#tbl tbody');
+  allRows.forEach(r => tb.appendChild(r.tr));
+  document.querySelectorAll('#tbl th.th-sort').forEach(th => {
+    const on = th.dataset.sort === sortBy && sortDir;
+    th.classList.toggle('asc', !!on && sortDir > 0); th.classList.toggle('desc', !!on && sortDir < 0);
+    th.setAttribute('aria-sort', on ? (sortDir > 0 ? 'ascending' : 'descending') : 'none');
+  });
+}
+document.querySelectorAll('#tbl th.th-sort').forEach(th => {
+  th.tabIndex = 0; th.title = 'คลิกเพื่อเรียงลำดับ';
+  const go = () => {
+    if (sortBy !== th.dataset.sort) { sortBy = th.dataset.sort; sortDir = 1; }
+    else sortDir = sortDir === 1 ? -1 : sortDir === -1 ? 0 : 1;
+    applySort(); page = 1; render();
+  };
+  th.addEventListener('click', go);
+  th.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+});
 function matchedRows() {
   const t = $('q').value.trim().toLowerCase();
   return allRows.filter(r => {

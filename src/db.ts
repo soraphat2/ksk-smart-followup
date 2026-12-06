@@ -45,7 +45,16 @@ export function makePool(c: DbConf, kind: 'utf8' | 'tis620', limit = 5): Pool {
 /* ---------- ฐานบันทึกการติดตาม: MySQL หรือ PostgreSQL ผ่านรูปแบบเดียวกัน ---------- */
 export type FuKind = 'mysql' | 'pg';
 /** query คืน [rows, fields] เหมือน mysql2 — โค้ดส่วนอื่นใช้ได้ทั้งสองแบบ */
-export interface FuDb { kind: FuKind; query(sql: string, params?: unknown[]): Promise<[any, any]>; end(): Promise<void> }
+export interface FuDb { kind: FuKind; query(sql: string, params?: unknown[]): Promise<[any, any]>; end(): Promise<void>; writer?: FuWriter }
+/**
+ * ช่องทางเขียนข้อมูลแบบไม่ใช้ SQL (โหมด SPA: BMS API /api/rest/{table} — /api/sql อ่านได้อย่างเดียว)
+ * table = ชื่อตารางตาม T (อาจมีเครื่องหมายคำพูด)
+ */
+export interface FuWriter {
+  insert(table: string, row: Record<string, unknown>): Promise<void>;
+  upsert(table: string, row: Record<string, unknown>, keys: string[], update: string[], touch?: string): Promise<void>;
+  remove(table: string, where: Record<string, unknown>): Promise<void>;
+}
 
 function mysqlFu(pool: Pool): FuDb {
   return { kind: 'mysql', query: (sql, params = []) => pool.query(sql, params as any[]) as Promise<[any, any]>, end: () => pool.end() };
@@ -100,6 +109,23 @@ export function upsertSql(kind: FuKind, table: string, cols: string[], keys: str
     return `${head} ON CONFLICT (${keys.join(', ')}) DO UPDATE SET ${set.join(', ')}`;
   }
   return `${head} ON DUPLICATE KEY UPDATE ${update.map(c => `${c} = VALUES(${c})`).join(', ')}`;
+}
+
+/* ---------- เขียนข้อมูลฐานบันทึกการติดตาม (ใช้ SQL ปกติ หรือ writer ของโหมด SPA) ---------- */
+export async function fuInsert(table: string, row: Record<string, unknown>) {
+  if (fu.writer) return fu.writer.insert(table, row);
+  const cols = Object.keys(row);
+  await fu.query(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map(c => row[c] ?? null));
+}
+export async function fuUpsert(table: string, row: Record<string, unknown>, keys: string[], update: string[], touch = '') {
+  if (fu.writer) return fu.writer.upsert(table, row, keys, update, touch);
+  const cols = Object.keys(row);
+  await fu.query(upsertSql(fu.kind, table, cols, keys, update, touch), cols.map(c => row[c] ?? null));
+}
+export async function fuDelete(table: string, where: Record<string, unknown>) {
+  if (fu.writer) return fu.writer.remove(table, where);
+  const cols = Object.keys(where);
+  await fu.query(`DELETE FROM ${table} WHERE ${cols.map(c => `${c} = ?`).join(' AND ')}`, cols.map(c => where[c]));
 }
 
 export let hos: Pool;
@@ -327,6 +353,16 @@ export function useFuDb(db: FuDb, keys: readonly HosxpTableKey[] = HOSXP_TABLE_K
 }
 /** ตารางที่ยังไม่มี (โหมด SPA) */
 export const missingTables = () => spaMissing.slice();
+/** คีย์หลักคอลัมน์เดียวของแต่ละตาราง — BMS API /api/rest/{table}/{pk} แก้/ลบแถวด้วยคีย์หลักนี้ */
+export const HOSXP_PK: Record<HosxpTableKey, string> = { followup: 'id', geo: 'id', log: 'id', site: 'hospcode', admin: 'id' };
+/** ตารางที่ฐานของระบบเองใช้คีย์หลักหลายคอลัมน์ → ในฐาน HOSxP เปลี่ยนเป็น id + UNIQUE (REST ระบุแถวด้วยค่าเดียว) */
+function singlePk(sql: string, kind: FuKind, key: string) {
+  const m = /PRIMARY KEY \(hospcode, (\w+)\)/.exec(sql);
+  if (!m) return sql;
+  const idCol = kind === 'pg' ? 'id SERIAL PRIMARY KEY,' : 'id INT AUTO_INCREMENT PRIMARY KEY,';
+  const uq = kind === 'pg' ? `UNIQUE (hospcode, ${m[1]})` : `UNIQUE KEY uq_${key}_hosp (hospcode, ${m[1]})`;
+  return sql.replace(/\(\n(\s+)hospcode/, (_x, sp) => `(\n${sp}${idCol}\n${sp}hospcode`).replace(m[0], uq);
+}
 /** คำสั่งสร้างตารางของระบบในฐาน HOSxP — ให้ผู้ดูแลฐานข้อมูลของโรงพยาบาลนำไปรัน */
 export function hosxpTableDdl(kind: FuKind, prefix: string, keys: readonly HosxpTableKey[] = HOSXP_TABLE_KEYS) {
   const want = new Set<string>(keys);
@@ -337,12 +373,12 @@ export function hosxpTableDdl(kind: FuKind, prefix: string, keys: readonly Hosxp
   if (kind === 'pg') {
     const t = tableNames(prefix, 'pg');
     const items = FU_TABLE_DDL_PG(t, prefix).filter(d => want.has(d.key))
-      .map(d => ({ key: d.key as HosxpTableKey, name: d.name.replace(/"/g, ''), label: d.label, desc: TABLE_DESC[d.key as HosxpTableKey], sql: d.sql.map(x => x.replace(/\n {8}/g, '\n    ') + ';').join('\n') }));
+      .map(d => ({ key: d.key as HosxpTableKey, name: d.name.replace(/"/g, ''), label: d.label, desc: TABLE_DESC[d.key as HosxpTableKey], sql: d.sql.map(x => singlePk(x, 'pg', d.key).replace(/\n {8}/g, '\n    ') + ';').join('\n') }));
     return { items, script: head('pg') + items.map(i => `\n-- ${i.name}: ${i.desc}\n${i.sql}`).join('\n') + '\n' };
   }
   const t = tableNames(prefix, 'mysql');
   const items = FU_TABLE_DDL(t).filter(d => want.has(d.key))
-    .map(d => ({ key: d.key as HosxpTableKey, name: d.name.replace(/`/g, ''), label: d.label, desc: TABLE_DESC[d.key as HosxpTableKey], sql: d.sql.replace(/\n {6}/g, '\n    ') + ';' }));
+    .map(d => ({ key: d.key as HosxpTableKey, name: d.name.replace(/`/g, ''), label: d.label, desc: TABLE_DESC[d.key as HosxpTableKey], sql: singlePk(d.sql, 'mysql', d.key).replace(/\n {6}/g, '\n    ').replace(/\n {4}\) ENGINE/, '\n) ENGINE') + ';' }));
   return { items, script: head('mysql') + items.map(i => `\n-- ${i.name}: ${i.desc}\n${i.sql}`).join('\n') + '\n' };
 }
 /** ตรวจว่าตารางในฐาน HOSxP มีครบหรือยัง (คืนชื่อที่ยังไม่มี/ใช้ไม่ได้) */
@@ -387,8 +423,7 @@ export async function ensureFu(): Promise<{ ready: boolean; error: string }> {
 /** บันทึกการเข้าถึงข้อมูลผู้ป่วย (PDPA audit trail) — ไม่ทำให้หน้าเว็บล้มถ้าบันทึกไม่ได้ */
 export async function logAccess(username: string | undefined, action: string, hn: string | null, detail: string | null, ip: string | undefined, hospcode = curHosp()) {
   try {
-    await fu.query(`INSERT INTO ${T.log} (hospcode, username, action, hn, detail, ip) VALUES (?, ?, ?, ?, ?, ?)`,
-      [hospcode ?? '', username ?? null, action, hn, detail ? detail.slice(0, 255) : null, ip ?? null]);
+    await fuInsert(T.log, { hospcode: hospcode ?? '', username: username ?? null, action, hn, detail: detail ? detail.slice(0, 255) : null, ip: ip ?? null });
   } catch (e) {
     console.error('[access_log]', errMsg(e));
   }

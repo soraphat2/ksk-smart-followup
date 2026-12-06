@@ -14,7 +14,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { sc } from './config';
 import { isMulti } from './sites';
-import { ensureFu, fu, logAccess, q, T, upsertSql } from './db';
+import { ensureFu, fu, fuDelete, fuUpsert, logAccess, q, T } from './db';
 import { errMsg } from './util';
 
 export type Role = 'admin' | 'user';
@@ -81,15 +81,15 @@ const displayOf = (req: Request) => (req.session.user?.name ?? '').slice(0, 120)
 
 export async function addAdmin(req: Request, key: string, display: string) {
   const hc = sc().hospcode;
-  await fu.query(upsertSql(fu.kind, T.admin, ['hospcode', 'user_key', 'display_name', 'added_by'], ['hospcode', 'user_key'], ['display_name']),
-    [hc, key.slice(0, 60), display.slice(0, 120), req.session.user!.username]);
+  await fuUpsert(T.admin, { hospcode: hc, user_key: key.slice(0, 60), display_name: display.slice(0, 120), added_by: req.session.user!.username },
+    ['hospcode', 'user_key'], ['display_name']);
   cache.delete(hc);
   await logAccess(req.session.user!.username, 'admin_add', null, `${key} ${display}`, req.ip);
 }
 
 export async function removeAdmin(req: Request, key: string) {
   const hc = sc().hospcode;
-  await fu.query(`DELETE FROM ${T.admin} WHERE hospcode = ? AND user_key = ?`, [hc, key]);
+  await fuDelete(T.admin, { hospcode: hc, user_key: key });
   cache.delete(hc);
   await logAccess(req.session.user!.username, 'admin_del', null, key, req.ip);
 }

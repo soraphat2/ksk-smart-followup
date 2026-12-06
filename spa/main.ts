@@ -97,12 +97,15 @@ async function main() {
   let b = loadSession();
   let fresh = false;
   const sid = qs.get('bms-session-id') ?? qs.get('bms_session_id');
+  // marketplace-token (API key ของ Add-on ที่ HOSxP ส่งมา) — ใช้เขียนผ่าน /api/rest ถ้า session token ไม่ได้รับสิทธิ์
+  const mp = qs.get('marketplace-token') ?? qs.get('marketplace_token') ?? undefined;
+  for (const k of ['marketplace-token', 'marketplace_token', 'hxp_token']) qs.delete(k);
   if (sid !== null) {
     qs.delete('bms-session-id'); qs.delete('bms_session_id');
     history.replaceState(null, '', href(qs.toString() ? '?' + qs : ''));
     if (!validSessionId(sid)) return needLaunch('bms-session-id ไม่ถูกต้อง');
     try {
-      b = await openSession(sid);
+      b = { ...(await openSession(sid)), mpToken: mp };
       sessionStorage.setItem(KEY, JSON.stringify(b));
       fresh = true;
     } catch (e) {
@@ -112,6 +115,8 @@ async function main() {
       return notice('ติดต่อ HOSxP ไม่สำเร็จ', 'ติดต่อ HOSxP (BMS API) ไม่สำเร็จ: ' + (e instanceof Error ? e.message : String(e)));
     }
   }
+  else if (mp) history.replaceState(null, '', href(qs.toString() ? '?' + qs : ''));
+  if (b && mp && !b.mpToken) { b.mpToken = mp; sessionStorage.setItem(KEY, JSON.stringify(b)); }
   if (!b) return needLaunch();
   if (bmsCfg.allowPositions.length && !bmsCfg.allowPositions.some(p => p.trim().toLowerCase() === b!.position.toLowerCase()))
     return notice('ไม่มีสิทธิ์ใช้ระบบ', 'ตำแหน่งของบัญชีนี้ยังไม่ได้รับสิทธิ์ใช้ระบบ กรุณาติดต่อผู้ดูแลระบบ');

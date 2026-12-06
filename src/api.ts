@@ -1,7 +1,7 @@
 /* API: รายละเอียดผู้ป่วย (popup), บันทึก/ลบการติดตาม, บันทึกพิกัดหมุด รพ.สต. */
 import { Router, Request, Response } from 'express';
 import { curHosp, sc } from './config';
-import { ensureFu, fu, logAccess, q, Row, T, upsertSql } from './db';
+import { ensureFu, fu, fuDelete, fuInsert, fuUpsert, logAccess, q, Row, T } from './db';
 import { NeedBmsSession, srcFor } from './hossrc';
 import { BmsError, BmsExpired } from './bms';
 import { parseParams } from './params';
@@ -215,9 +215,8 @@ api.post('/followup/add', async (req, res) => {
     if (!FU_RESULTS.includes(rs)) throw new BadRequest('ผลการติดตามไม่ถูกต้อง');
     if (nd !== '' && !validDate(nd)) throw new BadRequest('วันนัดใหม่ไม่ถูกต้อง');
     const user = req.session.user!;
-    await fu.query(`INSERT INTO ${T.followup} (hospcode, fy, hn, followup_date, method, result, new_appt_date, staff, note, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [curHosp(), fy, hn, d, m, rs, nd || null, str(b.staff).trim().slice(0, 100) || null, str(b.note).trim().slice(0, 500) || null, user.username]);
+    await fuInsert(T.followup, { hospcode: curHosp(), fy, hn, followup_date: d, method: m, result: rs, new_appt_date: nd || null,
+      staff: str(b.staff).trim().slice(0, 100) || null, note: str(b.note).trim().slice(0, 500) || null, created_by: user.username });
     await logAccess(user.username, 'followup_add', hn, `${d} ${m} ${rs}`, ip(req));
     res.json({ ok: true, followups: await fuList(hn, fy) });
   } catch (e) { fail(req, res, e, 'followup_add'); }
@@ -237,7 +236,7 @@ api.post('/followup/del', async (req, res) => {
       void logAccess(user.username, 'followup_del_denied', hn, `id=${id}`, ip(req));
       return void denyJson(res, 'ลบได้เฉพาะบันทึกที่ตัวเองบันทึก (ผู้ดูแลระบบลบได้ทุกรายการ)');
     }
-    await fu.query(`DELETE FROM ${T.followup} WHERE hospcode = ? AND id = ? AND hn = ? AND fy = ?`, [hc, id, hn, fy]);
+    await fuDelete(T.followup, { hospcode: hc, id, hn, fy });
     if (old[0]) await logAccess(user.username, 'followup_del', hn, `id=${id} ${old[0].followup_date} ${old[0].method} ${old[0].result}`, ip(req));
     res.json({ ok: true, followups: await fuList(hn, fy) });
   } catch (e) { fail(req, res, e, 'followup_del'); }
@@ -254,8 +253,7 @@ api.post('/rpstgeo', async (req, res) => {
     if (!sc().RPST_UNITS.some(u => u[0] === code)) throw new BadRequest('รหัสหน่วยบริการไม่ถูกต้อง');
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 5 || lat > 21 || lng < 97 || lng > 106)
       throw new BadRequest('พิกัดอยู่นอกประเทศไทย');
-    await fu.query(upsertSql(fu.kind, T.geo, ['hospcode', 'code', 'lat', 'lng'], ['hospcode', 'code'], ['lat', 'lng'], 'updated_at'),
-      [curHosp(), code, lat, lng]);
+    await fuUpsert(T.geo, { hospcode: curHosp(), code, lat, lng }, ['hospcode', 'code'], ['lat', 'lng'], 'updated_at');
     await logAccess(req.session.user!.username, 'rpst_geo', null, `${code} ${lat},${lng}`, ip(req));
     res.json({ ok: true });
   } catch (e) { fail(req, res, e, 'rpstgeo'); }

@@ -26,6 +26,7 @@ export interface BmsSession {
   dialect: Dialect;       // ตรวจจริงด้วย SELECT VERSION()
   version: string;
   exp: number;            // epoch ms ที่ session หมดอายุ
+  mpToken?: string;       // marketplace-token ของ Add-on (โหมด SPA ได้จาก URL ที่ HOSxP เปิด) — ใช้กับ /api/rest ถ้า session token ไม่ผ่าน
 }
 
 /** session ของ HOSxP หมดอายุ / token ใช้ไม่ได้ → ต้องเปิดระบบใหม่จาก HOSxP */
@@ -186,6 +187,34 @@ export async function bmsSql(s: Pick<BmsSession, 'url' | 'token'>, sql: string, 
   }
   const data = Array.isArray(r.data) ? r.data : [];
   return data.map((x: Record<string, unknown>) => (raw ? { ...x } : normRow({ ...x })));
+}
+
+/**
+ * เขียนข้อมูลผ่าน BMS API: /api/sql อ่านได้อย่างเดียว การเขียนต้องใช้ /api/rest/{table}
+ *  POST /api/rest/{table}            เพิ่มแถว (body = { คอลัมน์: ค่า })
+ *  PUT  /api/rest/{table}/{pk}       แก้แถว
+ *  DELETE /api/rest/{table}/{pk}     ลบแถว
+ * เขียนได้เฉพาะตารางที่ Add-on ได้สิทธิ์ READWRITE ใน HOSxP Marketplace
+ */
+export async function bmsRest(s: Pick<BmsSession, 'url' | 'token' | 'mpToken'>, method: 'POST' | 'PUT' | 'DELETE', table: string,
+  pk: string | number | null, row: Record<string, unknown> | null, conf: Pick<BmsConf, 'app' | 'timeoutMs'> = bmsCfg): Promise<unknown> {
+  if (!/^[A-Za-z0-9_]{1,64}$/.test(table)) throw new BmsError('ชื่อตารางไม่ถูกต้อง: ' + table, 400);
+  const url = `${s.url}/api/rest/${table}${pk === null ? '' : '/' + encodeURIComponent(String(pk))}`;
+  const call = (token: string) => getJson(url, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(row ? { 'Content-Type': 'application/json' } : {}) },
+    body: row ? JSON.stringify(row) : undefined,
+  }, conf.timeoutMs);
+  let { status, body: r } = await call(s.token);
+  if ((status === 401 || status === 403) && s.mpToken && s.mpToken !== s.token) ({ status, body: r } = await call(s.mpToken));
+  const mc = r && typeof r === 'object' && 'MessageCode' in r ? Number(r.MessageCode) : status;
+  const msg = String((r && (r.Message ?? r.message ?? r.error)) ?? '').slice(0, 300);
+  if (status === 501 || (status === 401 && !s.mpToken)) throw new BmsExpired('session ของ HOSxP หมดอายุหรือใช้ไม่ได้ — กรุณาเปิดระบบใหม่จาก HOSxP');
+  if (status < 200 || status >= 300 || (mc !== 200 && mc !== 201 && mc !== 204 && mc !== status)) {
+    const why = status === 403 || mc === 403 ? ' — ตรวจว่า Add-on ได้สิทธิ์ READWRITE ตาราง ' + table + ' ใน Marketplace แล้ว' : '';
+    throw new BmsError(`บันทึกข้อมูลผ่าน BMS API ไม่สำเร็จ (${method} ${table}${pk === null ? '' : '/' + pk}): ${msg || 'HTTP ' + status}${why}`, mc || status);
+  }
+  return r;
 }
 
 /** ตรวจชนิดฐานข้อมูลจริง (bms_database_type อาจรายงานไม่ตรง) */

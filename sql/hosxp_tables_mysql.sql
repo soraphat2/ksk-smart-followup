@@ -18,17 +18,18 @@ CREATE TABLE IF NOT EXISTS `ksk_missed_appt_followup` (
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_fy_hn (fy, hn),
     KEY idx_h_fy_hn (hospcode, fy, hn)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ksk_rpst_geo: พิกัดหมุดหน่วยบริการ (รพ.สต.) บนแผนที่ — ผู้ดูแลระบบปักหมุด
 CREATE TABLE IF NOT EXISTS `ksk_rpst_geo` (
+    id INT AUTO_INCREMENT PRIMARY KEY,
     hospcode VARCHAR(10) NOT NULL DEFAULT '',
     code VARCHAR(10) NOT NULL,
     lat DOUBLE NOT NULL,
     lng DOUBLE NOT NULL,
     updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (hospcode, code)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    UNIQUE KEY uq_geo_hosp (hospcode, code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ksk_access_log: บันทึกการเข้าถึงข้อมูลผู้ป่วย (PDPA audit trail) — เพิ่มแถวเท่านั้น
 CREATE TABLE IF NOT EXISTS `ksk_access_log` (
@@ -41,7 +42,7 @@ CREATE TABLE IF NOT EXISTS `ksk_access_log` (
     ip VARCHAR(45) NULL,
     created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_hn (hn), KEY idx_user_time (username, created_at), KEY idx_h_time (hospcode, created_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ksk_site_config: ค่าตั้งของโรงพยาบาล (คลินิก / LAB / ยา / พื้นที่) — 1 แถวต่อโรงพยาบาล
 CREATE TABLE IF NOT EXISTS `ksk_site_config` (
@@ -50,14 +51,15 @@ CREATE TABLE IF NOT EXISTS `ksk_site_config` (
     source VARCHAR(10) NOT NULL DEFAULT 'manual',
     updated_by VARCHAR(50) NULL,
     updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ksk_site_admin: รายชื่อผู้ดูแลระบบของโรงพยาบาล
 CREATE TABLE IF NOT EXISTS `ksk_site_admin` (
+    id INT AUTO_INCREMENT PRIMARY KEY,
     hospcode VARCHAR(10) NOT NULL,
     user_key VARCHAR(60) NOT NULL,
     display_name VARCHAR(120) NULL,
     added_by VARCHAR(50) NULL,
     added_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (hospcode, user_key)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    UNIQUE KEY uq_admin_hosp (hospcode, user_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

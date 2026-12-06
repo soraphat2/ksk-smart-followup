@@ -20,12 +20,13 @@ CREATE INDEX IF NOT EXISTS "ksk_fu_h_fy_hn" ON "ksk_missed_appt_followup" (hospc
 
 -- ksk_rpst_geo: พิกัดหมุดหน่วยบริการ (รพ.สต.) บนแผนที่ — ผู้ดูแลระบบปักหมุด
 CREATE TABLE IF NOT EXISTS "ksk_rpst_geo" (
+    id SERIAL PRIMARY KEY,
     hospcode VARCHAR(10) NOT NULL DEFAULT '',
     code VARCHAR(10) NOT NULL,
     lat DOUBLE PRECISION NOT NULL,
     lng DOUBLE PRECISION NOT NULL,
     updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (hospcode, code));
+    UNIQUE (hospcode, code));
 
 -- ksk_access_log: บันทึกการเข้าถึงข้อมูลผู้ป่วย (PDPA audit trail) — เพิ่มแถวเท่านั้น
 CREATE TABLE IF NOT EXISTS "ksk_access_log" (
@@ -51,9 +52,10 @@ CREATE TABLE IF NOT EXISTS "ksk_site_config" (
 
 -- ksk_site_admin: รายชื่อผู้ดูแลระบบของโรงพยาบาล
 CREATE TABLE IF NOT EXISTS "ksk_site_admin" (
+    id SERIAL PRIMARY KEY,
     hospcode VARCHAR(10) NOT NULL,
     user_key VARCHAR(60) NOT NULL,
     display_name VARCHAR(120) NULL,
     added_by VARCHAR(50) NULL,
     added_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (hospcode, user_key));
+    UNIQUE (hospcode, user_key));

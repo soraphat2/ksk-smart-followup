@@ -304,8 +304,69 @@ export async function checkFuTables(pool: Pool | FuDb, prefix: string) {
 
 let fuReady = false;
 let fuError = '';
+
+/* ---------- โหมด SPA: ตารางของระบบอยู่ในฐาน HOSxP ของแต่ละโรงพยาบาล (อ่าน/เขียนผ่าน BMS API) ---------- */
+/** ตารางที่ต้องสร้างในฐาน HOSxP (ไม่มีตารางผู้ใช้สำรอง เพราะเข้าระบบจาก HOSxP เท่านั้น) */
+export const HOSXP_TABLE_KEYS = ['followup', 'geo', 'log', 'site', 'admin'] as const;
+export type HosxpTableKey = typeof HOSXP_TABLE_KEYS[number];
+const TABLE_DESC: Record<HosxpTableKey, string> = {
+  followup: 'บันทึกการติดตามผู้ป่วยขาดนัด — เพิ่มแถวใหม่ทุกครั้งที่กด "บันทึกการติดตาม" (ลบได้เฉพาะผู้บันทึก/ผู้ดูแล)',
+  geo: 'พิกัดหมุดหน่วยบริการ (รพ.สต.) บนแผนที่ — ผู้ดูแลระบบปักหมุด',
+  log: 'บันทึกการเข้าถึงข้อมูลผู้ป่วย (PDPA audit trail) — เพิ่มแถวเท่านั้น',
+  site: 'ค่าตั้งของโรงพยาบาล (คลินิก / LAB / ยา / พื้นที่) — 1 แถวต่อโรงพยาบาล',
+  admin: 'รายชื่อผู้ดูแลระบบของโรงพยาบาล',
+};
+let spaKeys: readonly HosxpTableKey[] | null = null;
+let spaMissing: string[] = [];
+/** ใช้ฐานบันทึกการติดตามที่กำหนดเอง (โหมด SPA: ผ่าน BMS API ไปยังฐาน HOSxP) — ระบบไม่สร้างตารางเอง */
+export function useFuDb(db: FuDb, keys: readonly HosxpTableKey[] = HOSXP_TABLE_KEYS) {
+  fu = db;
+  T = tableNames(fuCfg.prefix, db.kind);
+  spaKeys = keys;
+  fuReady = false; fuError = ''; spaMissing = [];
+}
+/** ตารางที่ยังไม่มี (โหมด SPA) */
+export const missingTables = () => spaMissing.slice();
+/** คำสั่งสร้างตารางของระบบในฐาน HOSxP — ให้ผู้ดูแลฐานข้อมูลของโรงพยาบาลนำไปรัน */
+export function hosxpTableDdl(kind: FuKind, prefix: string, keys: readonly HosxpTableKey[] = HOSXP_TABLE_KEYS) {
+  const want = new Set<string>(keys);
+  const head = (k: FuKind) => `-- KSK Smart Follow-up — ตารางที่ต้องสร้างเพิ่มในฐาน HOSxP (${k === 'pg' ? 'PostgreSQL' : 'MySQL / MariaDB'})
+-- รันโดยผู้ดูแลฐานข้อมูล HOSxP · ใช้ IF NOT EXISTS จึงรันซ้ำได้ · ระบบอ่าน/เขียนตารางเหล่านี้ผ่าน BMS API
+-- (ต้องลงทะเบียนตารางเหล่านี้เป็น "อ่าน+เขียน" ใน HOSxP Marketplace ของ Add-on นี้)
+`;
+  if (kind === 'pg') {
+    const t = tableNames(prefix, 'pg');
+    const items = FU_TABLE_DDL_PG(t, prefix).filter(d => want.has(d.key))
+      .map(d => ({ key: d.key as HosxpTableKey, name: d.name.replace(/"/g, ''), label: d.label, desc: TABLE_DESC[d.key as HosxpTableKey], sql: d.sql.map(x => x.replace(/\n {8}/g, '\n    ') + ';').join('\n') }));
+    return { items, script: head('pg') + items.map(i => `\n-- ${i.name}: ${i.desc}\n${i.sql}`).join('\n') + '\n' };
+  }
+  const t = tableNames(prefix, 'mysql');
+  const items = FU_TABLE_DDL(t).filter(d => want.has(d.key))
+    .map(d => ({ key: d.key as HosxpTableKey, name: d.name.replace(/`/g, ''), label: d.label, desc: TABLE_DESC[d.key as HosxpTableKey], sql: d.sql.replace(/\n {6}/g, '\n    ') + ';' }));
+  return { items, script: head('mysql') + items.map(i => `\n-- ${i.name}: ${i.desc}\n${i.sql}`).join('\n') + '\n' };
+}
+/** ตรวจว่าตารางในฐาน HOSxP มีครบหรือยัง (คืนชื่อที่ยังไม่มี/ใช้ไม่ได้) */
+export async function checkHosxpTables(): Promise<Array<{ key: string; name: string; ok: boolean; error?: string }>> {
+  const out: Array<{ key: string; name: string; ok: boolean; error?: string }> = [];
+  for (const k of spaKeys ?? HOSXP_TABLE_KEYS) {
+    const name = T[k];
+    try { await fu.query(`SELECT 1 FROM ${name} LIMIT 1`); out.push({ key: k, name: name.replace(/[`"]/g, ''), ok: true }); }
+    catch (e) { out.push({ key: k, name: name.replace(/[`"]/g, ''), ok: false, error: errMsg(e) }); }
+  }
+  spaMissing = out.filter(x => !x.ok && x.key !== 'admin').map(x => x.name);
+  return out;
+}
+
 export async function ensureFu(): Promise<{ ready: boolean; error: string }> {
   if (fuReady) return { ready: true, error: '' };
+  if (spaKeys) {
+    try {
+      await checkHosxpTables();
+      fuReady = spaMissing.length === 0;
+      fuError = fuReady ? '' : 'ยังไม่มีตารางในฐาน HOSxP: ' + spaMissing.join(', ');
+    } catch (e) { fuError = errMsg(e); }
+    return { ready: fuReady, error: fuError };
+  }
   try {
     if (fuCfg.autoCreate) {
       const r = await createFuTables(fu, fuCfg.prefix, DEFAULT_CTX.hospcode);

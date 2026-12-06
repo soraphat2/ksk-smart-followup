@@ -13,3 +13,6 @@
   padding: 12px 4px; display: flex; gap: 10px; align-items: center; justify-content: flex-end; z-index: 5; }
 .st-msg { margin-right: auto; font-size: .9rem; }
 fieldset:disabled .rm, fieldset:disabled .add, fieldset:disabled #addClinic, fieldset:disabled #addUnit { display: none; }
+
+/* หน้า "ตารางที่ต้องสร้างเพิ่ม" */
+.tb-sql { background:#0f1b2d; color:#e6edf6; border-radius:12px; padding:14px 16px; font-size:.82rem; line-height:1.55; max-height:520px; overflow:auto; white-space:pre; }

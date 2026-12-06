@@ -29,6 +29,7 @@ function baseApp(trustProxy: boolean | number, secure: boolean): Express {
   app.set('views', path.join(ROOT, 'views'));
   app.disable('x-powered-by');
   app.locals.V = ASSET_V;   // ต่อท้ายไฟล์ static (?v=) ให้เบราว์เซอร์โหลดไฟล์ใหม่ทุกครั้งที่อัปเดตเวอร์ชัน
+  app.locals.SPA = false;   // หน้าเดียวกันใช้กับโหมด SPA (spa/main.ts ตั้งเป็น true)
   if (trustProxy !== false) app.set('trust proxy', trustProxy === true ? true : trustProxy);
   app.use(helmet({
     contentSecurityPolicy: {

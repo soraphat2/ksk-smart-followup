@@ -29,6 +29,11 @@
 
 ---
 
+## รันบน BMS Developer Portal แบบ Shared (SPA)
+
+ระบบ build เป็นหน้าเว็บ static ได้ (`npm run build` → `dist/index.html`) — อ่าน HOSxP และบันทึกการติดตามลงตาราง `ksk_*` ในฐาน HOSxP ของแต่ละโรงพยาบาลผ่าน BMS API
+ดูขั้นตอน สิทธิ์ตารางใน Marketplace และ SQL สร้างตารางที่ [docs/SPA.md](docs/SPA.md)
+
 ## ติดตั้ง
 
 **ต้องมี:** Node.js 20 ขึ้นไป (แนะนำรุ่น LTS) · HOSxP (MySQL/MariaDB — หรือ PostgreSQL เมื่อใช้ BMS Session API) · ฐาน MySQL/MariaDB สำหรับเก็บบันทึกการติดตาม

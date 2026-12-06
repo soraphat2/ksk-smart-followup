@@ -7,7 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY tsconfig.json ./
 COPY src ./src
-RUN npm run build && npm prune --omit=dev
+RUN npm run build:server && npm prune --omit=dev   # เซิร์ฟเวอร์ Node (Dedicated) — โหมด SPA ใช้ npm run build
 
 FROM node:22-alpine
 ENV NODE_ENV=production TZ=Asia/Bangkok PORT=3000 HOST=0.0.0.0

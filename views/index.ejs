@@ -27,6 +27,7 @@
     <% if (hasArea) { %><button class="btn btn-sql px-3" data-bs-toggle="modal" data-bs-target="#mapModal"><i class="bi bi-geo-alt-fill me-1"></i> สรุปยอดแผนที่ รพ.สต.</button><% } %>
     <button class="btn btn-sql px-3" data-bs-toggle="modal" data-bs-target="#fuRepModal"><i class="bi bi-clipboard2-check-fill me-1"></i> รายงานผู้ที่ติดตามแล้ว (<%= nf(fuHnCount) %>)</button>
     <button class="btn btn-sql px-3" data-bs-toggle="modal" data-bs-target="#sqlModal"><i class="bi bi-code-slash me-1"></i> ดู SQL / นิยาม</button>
+    <% if (SPA) { %><a class="btn btn-sql px-3" href="tables" title="ตารางของระบบที่ต้องสร้างในฐาน HOSxP (สำหรับผู้ดูแล)"><i class="bi bi-database-fill-gear me-1"></i> ตารางที่ต้องใช้</a><% } %>
     <a class="btn btn-sql px-3" href="settings" title="<%= isAdmin ? 'ตั้งค่าคลินิก / LAB / ยา / พื้นที่ ของโรงพยาบาลนี้' : 'ดูค่าตั้งของโรงพยาบาล (แก้ไขได้เฉพาะผู้ดูแลระบบ)' %>"><i class="bi bi-gear-fill me-1"></i> <%= isAdmin ? 'ตั้งค่าโรงพยาบาล' : 'ค่าตั้งโรงพยาบาล' %></a>
     <form method="post" action="logout" class="d-flex align-items-center gap-2 m-0">
       <input type="hidden" name="_csrf" value="<%= csrf %>">
@@ -198,8 +199,13 @@
     <% if (!fuReady) { %>
     <div class="kcard k-warn d-flex align-items-center gap-3">
       <i class="bi bi-exclamation-triangle-fill" style="font-size:2rem;color:#d97706"></i>
+      <% if (SPA) { %>
+      <div><div class="fw-semibold">ยังไม่มีตารางบันทึกการติดตามในฐาน HOSxP</div>
+        <div class="note">ผู้ดูแลฐานข้อมูลสร้างตารางตาม <a href="tables">ตารางที่ต้องใช้ (DDL)</a> แล้วเปิดหน้านี้ใหม่ — ระหว่างนี้ดูรายงานได้ แต่บันทึกการติดตามไม่ได้</div></div>
+      <% } else { %>
       <div><div class="fw-semibold">ไม่สามารถเชื่อมฐานข้อมูลบันทึกการติดตามได้</div>
         <div class="note">ตรวจค่า FU_DB_* ในไฟล์ .env และดู log ของเซิร์ฟเวอร์ (sql/setup.sql)</div></div>
+      <% } %>
     </div>
     <% } %>
   </div>

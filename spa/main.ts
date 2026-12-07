@@ -11,10 +11,11 @@ import indexTpl from '../views/index.ejs?raw';
 import settingsTpl from '../views/settings.ejs?raw';
 import noticeTpl from '../views/notice.ejs?raw';
 import tablesTpl from '../views/tables.ejs?raw';
+import helpTpl from '../views/help.ejs?raw';
 import pkg from '../package.json';
 import { bmsCfg, loadConfig, sc, siteStore } from '../src/config';
 import { BmsError, BmsExpired, BmsSession, openSession, validSessionId } from '../src/bms';
-import { checkHosxpTables, hosxpTableDdl, logAccess, useFuDb } from '../src/db';
+import { checkHosxpTables, hosxpAdminSql, hosxpTableDdl, logAccess, onLogFail, useFuDb } from '../src/db';
 import { bmsSrc } from '../src/hossrc';
 import { ctxFor } from '../src/sites';
 import { listAdmins, roleOf, userKey } from '../src/roles';
@@ -22,7 +23,7 @@ import { buildReport } from '../src/report';
 import { bmsFuDb } from './fudb';
 import { dispatch, installFetch, parseQuery, setSpaCtx, SpaSession } from './server';
 
-const TPL: Record<string, string> = { index: indexTpl, settings: settingsTpl, notice: noticeTpl, tables: tablesTpl };
+const TPL: Record<string, string> = { index: indexTpl, settings: settingsTpl, notice: noticeTpl, tables: tablesTpl, help: helpTpl };
 const V = pkg.version;
 const KEY = 'ksk-followup.bms';
 const base = location.pathname.replace(/[^/]*$/, '');   // โฟลเดอร์ของแอป เช่น "/"
@@ -63,6 +64,7 @@ async function show(view: string, locals: Record<string, unknown>) {
   for (const a of [...doc.body.attributes]) document.body.setAttribute(a.name, a.value);
   adopt(doc.body, document.body);
   window.scrollTo(0, 0);
+  showLogWarn();
   for (const old of scripts) {          // สคริปต์ที่ใส่ด้วย DOM ไม่ทำงานเอง → สร้างใหม่ทีละตัว (รอให้โหลดเสร็จตามลำดับเดิม)
     if (seq !== renderSeq) return;      // ผู้ใช้เปลี่ยนหน้าอีกแล้ว
     const src = old.getAttribute('src') || '';
@@ -77,6 +79,23 @@ async function show(view: string, locals: Record<string, unknown>) {
       old.replaceWith(s);
     });
   }
+}
+/** แถบเตือน log การเข้าถึง (PDPA) บันทึกไม่สำเร็จ */
+const logWarn = { msg: '', dismissed: false };
+function showLogWarn() {
+  if (!logWarn.msg || logWarn.dismissed) return;
+  let el = document.getElementById('logWarn');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'logWarn';
+    el.className = 'alert alert-warning alert-dismissible shadow mb-0';
+    el.setAttribute('role', 'alert');
+    el.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:2500;max-width:760px;margin:auto;font-size:.9rem';
+    el.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i><b>PDPA log:</b> <span></span><button type="button" class="btn-close" aria-label="ปิด"></button>';
+    el.querySelector('button')!.addEventListener('click', () => { logWarn.dismissed = true; el!.remove(); });
+    document.body.appendChild(el);
+  }
+  el.querySelector('span')!.textContent = logWarn.msg;
 }
 /** แถบ "กำลังประมวลผล" ระหว่างเปลี่ยนตัวกรอง (หน้าเดิมยังอยู่ ไม่ขาวทั้งจอ) */
 function busy(on: boolean) {
@@ -175,7 +194,7 @@ async function main() {
 
     // 3) เปลี่ยนหน้าภายในแอปโดยไม่โหลดใหม่ (ไม่มีเซิร์ฟเวอร์ให้จัดเส้นทาง → ใช้ ?page=)
     //    ค่าที่ดึงแล้ว (ค่าตั้งโรงพยาบาล, บทบาท, รายชื่อคลินิก/LAB, สถานะตาราง) อยู่ในหน่วยความจำ → เปลี่ยนตัวกรองเร็วขึ้นมาก
-    const pageOf = (u: URL) => u.searchParams.get('page') || (/\/(settings|tables)$/.exec(u.pathname)?.[1] ?? '');
+    const pageOf = (u: URL) => u.searchParams.get('page') || (/\/(settings|tables|help)$/.exec(u.pathname)?.[1] ?? '');
     const sameApp = (u: URL) => u.origin === location.origin && u.pathname.startsWith(base) && !/\/(static|assets)\//.test(u.pathname);
     const canonical = (u: URL) => {   // settings → ?page=settings (ลิงก์ในหน้าเขียนแบบสัมพัทธ์เหมือนโหมด Dedicated)
       const pg = pageOf(u);
@@ -189,6 +208,8 @@ async function main() {
       busy(true);
       try { await render(); } finally { busy(false); }
     };
+    // บันทึก log การเข้าถึงไม่สำเร็จ → แจ้งผู้ใช้บนหน้าจอ (ไม่เงียบ) — แสดงต่อทุกหน้าจนกว่าผู้ใช้จะปิด
+    onLogFail(msg => { if (msg !== logWarn.msg) logWarn.dismissed = false; logWarn.msg = msg; showLogWarn(); });
     (window as any).KSK_RELOAD = () => void route(location.href, false);
     (window as any).KSK_LOGIN_URL = href('?page=login');
     addEventListener('popstate', () => void route(location.href, false));
@@ -241,9 +262,11 @@ async function main() {
       try {
         if (page === 'login') { clearSession(); return needLaunch('session หมดอายุ'); }
         if (page === 'settings') { await dispatch('GET', '/settings', {}, {}); return; }
+        if (page === 'help') { await dispatch('GET', '/help', {}, {}); return; }
         if (page === 'tables') {
           const [status, admins] = await Promise.all([checkHosxpTables(), listAdmins(bms.hospcode)]);
           return show('tables', { ...common, dialect: bms.dialect, status, admins, myKey: userKey(fakeReq), myName: bms.name,
+            adminSql: hosxpAdminSql(tablePrefix(), bms.hospcode, userKey(fakeReq), bms.name),
             hospcode: bms.hospcode, ddl: { mysql: hosxpTableDdl('mysql', tablePrefix()), pg: hosxpTableDdl('pg', tablePrefix()) } });
         }
         if (!sc().CLINICS.size) {

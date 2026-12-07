@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>คู่มือการใช้งาน — KSK Smart Follow-up</title>
+<link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="static/app.css?v=<%= V %>" rel="stylesheet">
+<link href="static/settings.css?v=<%= V %>" rel="stylesheet">
+</head>
+<body>
+<div class="hero mb-3">
+  <div class="container-fluid px-3 px-xl-4 d-flex flex-wrap align-items-center gap-3">
+    <div class="logo"><i class="bi bi-journal-medical"></i></div>
+    <div class="flex-grow-1">
+      <h1>คู่มือการใช้งาน KSK Smart Follow-up</h1>
+      <div class="sub">ระบบติดตามผู้ป่วยขาดนัดคลินิกโรคเรื้อรัง · เวอร์ชัน <%= V %></div>
+    </div>
+    <a class="btn btn-sql px-3" href="./"><i class="bi bi-arrow-left me-1"></i> กลับหน้ารายงาน</a>
+  </div>
+</div>
+
+<div class="container-fluid px-3 px-xl-4 pb-5 st-wrap">
+  <section class="card st-card"><div class="card-body">
+    <h2><i class="bi bi-headset"></i> ติดต่อผู้พัฒนา / แจ้งปัญหา</h2>
+    <table class="table table-sm mb-0 small" style="max-width:760px">
+      <tr><th style="width:150px">ผู้พัฒนา</th><td><%= contact.org %><% if (contact.name) { %> — <%= contact.name %><% } %></td></tr>
+      <% if (contact.phone) { %><tr><th>โทรศัพท์</th><td><%= contact.phone %></td></tr><% } %>
+      <% if (contact.email) { %><tr><th>อีเมล</th><td><a href="mailto:<%= contact.email %>"><%= contact.email %></a></td></tr><% } %>
+      <% if (contact.line) { %><tr><th>LINE</th><td><%= contact.line %></td></tr><% } %>
+      <tr><th>แจ้งปัญหา / ข้อเสนอแนะ</th><td><a href="<%= contact.issues %>" target="_blank" rel="noopener"><%= contact.issues %></a></td></tr>
+      <tr><th>เวอร์ชัน</th><td>KSK Smart Follow-up <b><%= V %></b><% if (SPA) { %> (Shared / SPA)<% } %></td></tr>
+      <tr><th>โรงพยาบาลที่ใช้งาน</th><td><%= SITE.hospital.name %> (<%= SITE.hospital.code || '-' %>)</td></tr>
+    </table>
+    <div class="small text-muted mt-2">เมื่อแจ้งปัญหา กรุณาระบุเวอร์ชัน รหัสโรงพยาบาล หน้าที่พบปัญหา และข้อความ error (ถ้ามี) — <b>อย่าส่ง HN ชื่อผู้ป่วย หรือ bms-session-id</b></div>
+  </div></section>
+
+  <section class="card st-card"><div class="card-body small">
+    <h2><i class="bi bi-play-circle"></i> เริ่มใช้งาน</h2>
+    <ol class="mb-0">
+      <li>เปิดจากเมนู Add-on ใน HOSxP (ระบบรับสิทธิ์และโรงพยาบาลจาก HOSxP อัตโนมัติ ไม่ต้องล็อกอินซ้ำ)</li>
+      <li>เลือก <b>ปีงบประมาณ</b> หรือ <b>ช่วงวันที่นัด</b> · เลือก <b>คลินิก</b> · เลือก <b>นิยามขาดนัด</b> (มาก่อนนัด / มาหลังนัด / ไม่มาตามนัด) · ตั้ง <b>เกณฑ์วัน</b> แล้วกด <b>ประมวลผล</b></li>
+      <li>ดูภาพรวมจากการ์ดและกราฟ แล้วไล่ตาม <b>รายชื่อผู้ป่วยขาดนัด</b> — คลิกหัวคอลัมน์เพื่อเรียงลำดับ · ค้นหาด้วย HN/ชื่อ · กรองตามสถานะการติดตาม</li>
+      <li>คลิกชื่อผู้ป่วยเพื่อดูรายละเอียด (นัด, ผล LAB, สัญญาณชีพ, เบอร์ติดต่อ) แล้ว <b>บันทึกการติดตาม</b> (วันที่ ช่องทาง ผล วันนัดใหม่)</li>
+      <li>ดู <b>รายงานผู้ที่ติดตามแล้ว</b> และ <b>สรุปยอดแผนที่ รพ.สต.</b> · ส่งออก CSV/Excel ได้</li>
+    </ol>
+  </div></section>
+
+  <section class="card st-card"><div class="card-body small">
+    <h2><i class="bi bi-diagram-3"></i> นิยามสถานะนัด</h2>
+    <ul class="mb-1">
+      <li><b>มาตามนัด</b> — มาคลินิกเดียวกันภายในวันนัด ± เกณฑ์วัน (หลังวันที่ออกนัด) · ถ้ามาก่อนนัดแล้วมาตามนัดด้วย นับเป็นมาตามนัด</li>
+      <li><b>มาก่อนนัด</b> — มาคลินิกหลังวันที่ออกนัด แต่ก่อน (วันนัด − เกณฑ์วัน) และไม่ได้มาในช่วงวันนัด</li>
+      <li><b>มาหลังนัด</b> — มาครั้งแรกหลัง (วันนัด + เกณฑ์วัน)</li>
+      <li><b>ไม่มาตามนัด</b> — เลย (วันนัด + เกณฑ์วัน) แล้วยังไม่มา · <b>ยังไม่ถึงกำหนด</b> — ยังไม่เลยช่วงนั้น</li>
+      <li>ไม่นับนัดที่ยกเลิก (oapp_status_id = 4) · % ขาดนัด คิดจากนัดที่ครบกำหนดแล้ว</li>
+    </ul>
+    รายละเอียดและ SQL ที่ใช้ดูได้ที่ปุ่ม <b>ดู SQL / นิยาม</b> บนหน้ารายงาน
+  </div></section>
+
+  <section class="card st-card"><div class="card-body small">
+    <h2><i class="bi bi-person-badge"></i> บทบาทผู้ใช้</h2>
+    <ul class="mb-0">
+      <li><b>ผู้ใช้งาน</b> — ดูรายงาน ดูรายละเอียดผู้ป่วย บันทึกการติดตาม ลบเฉพาะบันทึกของตัวเอง</li>
+      <li><b>ผู้ดูแล</b> — เพิ่มจากผู้ใช้งาน: แก้ค่าตั้งโรงพยาบาล (คลินิก / LAB / ยา / พื้นที่) ปักหมุด รพ.สต. จัดการรายชื่อผู้ดูแล ลบบันทึกการติดตามของทุกคน</li>
+      <li>ผู้ดูแลคนแรกของโรงพยาบาล — ผู้ดูแลฐานข้อมูล HOSxP เพิ่มด้วยคำสั่ง SQL ในหน้า <b>ตารางที่ต้องใช้</b></li>
+    </ul>
+  </div></section>
+
+  <section class="card st-card"><div class="card-body small">
+    <h2><i class="bi bi-gear"></i> สำหรับผู้ดูแลระบบ (ติดตั้งครั้งแรก)</h2>
+    <ol class="mb-0">
+      <li>เปิดหน้า <b>ตารางที่ต้องใช้</b> → ส่งคำสั่ง SQL สร้างตาราง <code>ksk_*</code> ให้ผู้ดูแลฐานข้อมูล HOSxP รันบนฐานหลัก (master) แล้วกด "ตรวจสอบอีกครั้ง"</li>
+      <li>รันคำสั่ง <b>เพิ่มผู้ดูแลคนแรก</b> ในหน้าเดียวกัน</li>
+      <li>เปิด <b>ค่าตั้งโรงพยาบาล</b> → ตรวจคลินิก / รหัส LAB / ยาความดัน / พื้นที่รับผิดชอบที่ระบบเดาจาก HOSxP แล้วกด <b>บันทึก</b></li>
+    </ol>
+  </div></section>
+
+  <section class="card st-card"><div class="card-body small">
+    <h2><i class="bi bi-shield-lock"></i> ข้อมูลส่วนบุคคล (PDPA)</h2>
+    ใช้ข้อมูลเพื่อติดตามผู้ป่วยขาดนัดเท่านั้น · บันทึกการติดตามเก็บในตาราง <code>ksk_*</code> ในฐาน HOSxP ของโรงพยาบาลเอง ไม่ส่งออกนอกโรงพยาบาล ·
+    การเปิดดูรายละเอียด บันทึก ลบ และส่งออกข้อมูลผู้ป่วยบันทึกลง <code>ksk_access_log</code> ทุกครั้ง — ถ้าบันทึก log ไม่ได้ ระบบจะแจ้งเตือนบนหน้าจอ
+  </div></section>
+</div>
+</body>
+</html>

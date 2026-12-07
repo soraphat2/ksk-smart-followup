@@ -56,8 +56,27 @@ export interface FuWriter {
   remove(table: string, where: Record<string, unknown>): Promise<void>;
 }
 
+/** เขียนด้วย SQL ปกติ (โหมด Dedicated / on-prem) — ไม่ถูกรวมใน bundle ของ SPA (ใช้เฉพาะตอนสร้างการเชื่อมต่อฝั่งเซิร์ฟเวอร์) */
+function sqlWriter(db: FuDb): FuWriter {
+  return {
+    async insert(table, row) {
+      const cols = Object.keys(row);
+      await db.query(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map(c => row[c] ?? null));
+    },
+    async upsert(table, row, keys, update, touch = '') {
+      const cols = Object.keys(row);
+      await db.query(upsertSql(db.kind, table, cols, keys, update, touch), cols.map(c => row[c] ?? null));
+    },
+    async remove(table, where) {
+      const cols = Object.keys(where);
+      await db.query(`DELETE FROM ${table} WHERE ${cols.map(c => `${c} = ?`).join(' AND ')}`, cols.map(c => where[c]));
+    },
+  };
+}
+const withSqlWriter = (db: FuDb): FuDb => Object.assign(db, { writer: sqlWriter(db) });
+
 function mysqlFu(pool: Pool): FuDb {
-  return { kind: 'mysql', query: (sql, params = []) => pool.query(sql, params as any[]) as Promise<[any, any]>, end: () => pool.end() };
+  return withSqlWriter({ kind: 'mysql', query: (sql, params = []) => pool.query(sql, params as any[]) as Promise<[any, any]>, end: () => pool.end() });
 }
 
 /** ? → $1, $2 ... (array = IN (?) → $1, $2, $3) โดยข้ามข้อความในเครื่องหมายคำพูด */
@@ -90,11 +109,11 @@ function pgFu(c: DbConf): FuDb {
     ssl: c.ssl === 'on' || c.ssl === 'verify' ? { rejectUnauthorized: c.ssl === 'verify' } : undefined,
   });
   pool.on('error', e => console.error('[postgres]', errMsg(e)));
-  return {
+  return withSqlWriter({
     kind: 'pg',
     query: async (sql, params = []) => { const n = toPg(sql, params); const r = await pool.query(n.text, n.values); return [r.rows, r.fields]; },
     end: () => pool.end(),
-  };
+  });
 }
 
 export function makeFu(c: DbConf): FuDb {
@@ -113,19 +132,13 @@ export function upsertSql(kind: FuKind, table: string, cols: string[], keys: str
 
 /* ---------- เขียนข้อมูลฐานบันทึกการติดตาม (ใช้ SQL ปกติ หรือ writer ของโหมด SPA) ---------- */
 export async function fuInsert(table: string, row: Record<string, unknown>) {
-  if (fu.writer) return fu.writer.insert(table, row);
-  const cols = Object.keys(row);
-  await fu.query(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map(c => row[c] ?? null));
+  return fu.writer!.insert(table, row);
 }
 export async function fuUpsert(table: string, row: Record<string, unknown>, keys: string[], update: string[], touch = '') {
-  if (fu.writer) return fu.writer.upsert(table, row, keys, update, touch);
-  const cols = Object.keys(row);
-  await fu.query(upsertSql(fu.kind, table, cols, keys, update, touch), cols.map(c => row[c] ?? null));
+  return fu.writer!.upsert(table, row, keys, update, touch);
 }
 export async function fuDelete(table: string, where: Record<string, unknown>) {
-  if (fu.writer) return fu.writer.remove(table, where);
-  const cols = Object.keys(where);
-  await fu.query(`DELETE FROM ${table} WHERE ${cols.map(c => `${c} = ?`).join(' AND ')}`, cols.map(c => where[c]));
+  return fu.writer!.remove(table, where);
 }
 
 export let hos: Pool;
@@ -140,7 +153,18 @@ export const tableNames = (prefix: string, kind: FuKind = 'mysql') => {
 };
 
 /** สร้างการเชื่อมต่อตามค่าตั้งปัจจุบัน (เรียกหลัง loadConfig/applyConfig) */
+/** สร้าง/ตรวจตารางฝั่งเซิร์ฟเวอร์ (ตั้งใน initDb) — แยกไว้ ไม่ให้คำสั่งสร้าง/แก้ตารางติดไปใน bundle ของ SPA */
+let serverPrep: (() => Promise<void>) | null = null;
 export async function initDb() {
+  serverPrep = async () => {
+    if (fuCfg.autoCreate) {
+      const r = await createFuTables(fu, fuCfg.prefix, DEFAULT_CTX.hospcode);
+      const bad = r.find(x => !x.ok);
+      if (bad) throw new Error(`${bad.table}: ${bad.error}`);
+    } else {
+      await checkFuTables(fu, fuCfg.prefix);
+    }
+  };
   const old = [hos, hosTis, fu].filter(Boolean);
   hos = makePool(cfg.hos, 'utf8', 10);
   hosTis = makePool(cfg.hos, 'tis620', 5);
@@ -346,12 +370,13 @@ const TABLE_DESC: Record<HosxpTableKey, string> = {
 };
 let spaKeys: readonly HosxpTableKey[] | null = null;
 let spaMissing: string[] = [];
+let spaCheckedAt = 0;
 /** ใช้ฐานบันทึกการติดตามที่กำหนดเอง (โหมด SPA: ผ่าน BMS API ไปยังฐาน HOSxP) — ระบบไม่สร้างตารางเอง */
 export function useFuDb(db: FuDb, keys: readonly HosxpTableKey[] = HOSXP_TABLE_KEYS) {
   fu = db;
   T = tableNames(fuCfg.prefix, db.kind);
   spaKeys = keys;
-  fuReady = false; fuError = ''; spaMissing = [];
+  fuReady = false; fuError = ''; spaMissing = []; spaCheckedAt = 0;
 }
 /** ตารางที่ยังไม่มี (โหมด SPA) */
 export const missingTables = () => spaMissing.slice();
@@ -383,6 +408,14 @@ export function hosxpTableDdl(kind: FuKind, prefix: string, keys: readonly Hosxp
     .map(d => ({ key: d.key as HosxpTableKey, name: d.name.replace(/`/g, ''), label: d.label, desc: TABLE_DESC[d.key as HosxpTableKey], sql: singlePk(d.sql, 'mysql', d.key).replace(/\n {6}/g, '\n    ').replace(/\n {4}\) ENGINE/, '\n) ENGINE') + ';' }));
   return { items, script: head('mysql') + items.map(i => `\n-- ${i.name}: ${i.desc}\n${i.sql}`).join('\n') + '\n' };
 }
+/** คำสั่งเพิ่มผู้ดูแลคนแรก (ให้ผู้ดูแลฐานข้อมูลรัน) — คำสั่งเดียว ค่าใส่แทน ? แบบ escape แล้ว ใช้ได้ทุกฐาน */
+export function hosxpAdminSql(prefix: string, hospcode: string, userKey: string, displayName: string) {
+  const t = tableNames(prefix, 'mysql');
+  const tpl = `INSERT INTO ${t.admin} (hospcode, user_key, display_name, added_by) VALUES (?, ?, ?, ?)`;
+  const vals = [hospcode, userKey, displayName, 'dba'].map(v => "'" + String(v).replace(/'/g, "''") + "'");
+  let i = 0;
+  return tpl.replace(/\?/g, () => vals[i++]);
+}
 /** ตรวจว่าตารางในฐาน HOSxP มีครบหรือยัง (คืนชื่อที่ยังไม่มี/ใช้ไม่ได้) */
 export async function checkHosxpTables(): Promise<Array<{ key: string; name: string; ok: boolean; error?: string }>> {
   const out = await Promise.all((spaKeys ?? HOSXP_TABLE_KEYS).map(async k => {   // ตรวจทุกตารางพร้อมกัน
@@ -397,7 +430,9 @@ export async function checkHosxpTables(): Promise<Array<{ key: string; name: str
 export async function ensureFu(): Promise<{ ready: boolean; error: string }> {
   if (fuReady) return { ready: true, error: '' };
   if (spaKeys) {
+    if (Date.now() - spaCheckedAt < 60_000) return { ready: false, error: fuError };   // ตารางยังไม่ครบ: ไม่ตรวจซ้ำถี่ ๆ
     try {
+      spaCheckedAt = Date.now();
       await checkHosxpTables();
       fuReady = spaMissing.length === 0;
       fuError = fuReady ? '' : 'ยังไม่มีตารางในฐาน HOSxP: ' + spaMissing.join(', ');
@@ -405,13 +440,8 @@ export async function ensureFu(): Promise<{ ready: boolean; error: string }> {
     return { ready: fuReady, error: fuError };
   }
   try {
-    if (fuCfg.autoCreate) {
-      const r = await createFuTables(fu, fuCfg.prefix, DEFAULT_CTX.hospcode);
-      const bad = r.find(x => !x.ok);
-      if (bad) throw new Error(`${bad.table}: ${bad.error}`);
-    } else {
-      await checkFuTables(fu, fuCfg.prefix);
-    }
+    if (!serverPrep) throw new Error('ยังไม่ได้เชื่อมต่อฐานบันทึกการติดตาม');
+    await serverPrep();
     fuReady = true;
     fuError = '';
   } catch (e) {
@@ -422,10 +452,19 @@ export async function ensureFu(): Promise<{ ready: boolean; error: string }> {
 }
 
 /** บันทึกการเข้าถึงข้อมูลผู้ป่วย (PDPA audit trail) — ไม่ทำให้หน้าเว็บล้มถ้าบันทึกไม่ได้ */
+/** แจ้งผู้ใช้เมื่อบันทึก log การเข้าถึงไม่สำเร็จ (โหมด SPA ตั้งให้แสดงแถบแจ้งเตือน) */
+let logFailHook: ((msg: string) => void) | null = null;
+export const onLogFail = (fn: (msg: string) => void) => { logFailHook = fn; };
 export async function logAccess(username: string | undefined, action: string, hn: string | null, detail: string | null, ip: string | undefined, hospcode = curHosp()) {
   try {
+    // โหมด SPA: ยังไม่มีตาราง log ในฐาน HOSxP → ไม่ส่งคำขอที่รู้ว่าจะล้ม แต่แจ้งผู้ใช้
+    if (spaKeys) {
+      const st = await ensureFu();
+      if (!st.ready) { logFailHook?.('ยังบันทึก log การเข้าถึงข้อมูลไม่ได้ — ' + st.error + ' (ผู้ดูแลสร้างตารางได้ที่หน้า "ตารางที่ต้องใช้")'); return; }
+    }
     await fuInsert(T.log, { hospcode: hospcode ?? '', username: username ?? null, action, hn, detail: detail ? detail.slice(0, 255) : null, ip: ip ?? null });
   } catch (e) {
     console.error('[access_log]', errMsg(e));
+    logFailHook?.('บันทึก log การเข้าถึงข้อมูลไม่สำเร็จ: ' + errMsg(e));
   }
 }

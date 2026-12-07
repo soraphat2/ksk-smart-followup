@@ -45,6 +45,7 @@
 | `VITE_BMS_HOSPITAL_CODE` | `*` | รหัสโรงพยาบาลที่ใช้ได้ (`*` = ทุกแห่ง) |
 | `VITE_SITE_ADMINS` | ว่าง | ผู้ดูแลกำหนดล่วงหน้า `รหัสรพ:doctor_code` |
 | `VITE_SITE_ALLOW_CLAIM` | `0` | `1` = เปิดปุ่ม "ขอเป็นผู้ดูแลคนแรก" (ปิดไว้ — ผู้ดูแลคนแรกเพิ่มด้วย SQL) |
+| `VITE_CONTACT_ORG`, `VITE_CONTACT_NAME`, `VITE_CONTACT_PHONE`, `VITE_CONTACT_EMAIL`, `VITE_CONTACT_LINE`, `VITE_CONTACT_URL` | กลุ่มงานสุขภาพดิจิทัล รพ.เขาสวนกวาง · GitHub Issues | ช่องทางติดต่อผู้พัฒนาในหน้า "คู่มือ" |
 | `VITE_BMS_PASTE_URL`, `VITE_BMS_URL_SUFFIXES` | ค่าของ hosxp.net | สำหรับทดสอบกับ BMS API จำลอง |
 
 ## ความปลอดภัย

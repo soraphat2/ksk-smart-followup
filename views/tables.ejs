@@ -65,9 +65,6 @@
     <% } %>
   </div></section>
 
-  <% const sq = v => "'" + String(v).replace(/'/g, "''") + "'";
-     const adminTbl = ddl.mysql.items.find(i => i.key === 'admin').name;
-     const adminSql = `INSERT INTO ${adminTbl} (hospcode, user_key, display_name, added_by)\nVALUES (${sq(hospcode)}, ${sq(myKey)}, ${sq(myName)}, 'dba');`; %>
   <section class="card st-card"><div class="card-body">
     <h2><i class="bi bi-person-badge-fill"></i> ผู้ดูแลระบบคนแรกของโรงพยาบาล
       <span class="st-hint">ผู้ใช้ทั่วไปตั้งตัวเองเป็นผู้ดูแลไม่ได้ — ผู้ดูแลฐานข้อมูล HOSxP เพิ่มด้วยคำสั่งนี้ (รันหลังสร้างตาราง) จากนั้นผู้ดูแลเพิ่มคนอื่นได้ที่หน้าตั้งค่า</span></h2>
@@ -78,7 +75,7 @@
       <b class="small flex-grow-1">SQL เพิ่ม "<%= myName %>" (<code><%= myKey %></code>) เป็นผู้ดูแล — ใช้ได้ทั้ง MySQL / MariaDB / PostgreSQL</b>
       <button type="button" class="btn btn-sm btn-outline-secondary" data-copy="admin"><i class="bi bi-clipboard"></i> คัดลอก</button>
     </div>
-    <pre class="tb-sql" id="sql-admin"><%= adminSql %></pre>
+    <pre class="tb-sql" id="sql-admin"><%= adminSql %>;</pre>
   </div></section>
 
   <section class="card st-card"><div class="card-body small">

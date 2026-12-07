@@ -18,6 +18,7 @@ export default defineConfig({
   define: {
     'process.env': 'globalThis.__ENV__',
     __dirname: JSON.stringify('/app/src'),
+    __SPA__: 'true',
     __PUBLIC_FILES__: JSON.stringify(fs.readdirSync(r('public'))),   // ให้ fs.existsSync('public/logo.png') ตอบได้
   },
   resolve: {

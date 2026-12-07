@@ -22,6 +22,8 @@ const pick = (k: string, d = '') => (V['VITE_' + k] ?? d);
   SITE_ADMINS: pick('SITE_ADMINS'),
   SITE_ADMIN_POSITIONS: pick('SITE_ADMIN_POSITIONS'),
   SITE_ALLOW_CLAIM: pick('SITE_ALLOW_CLAIM', '0'),   // ผู้ดูแลคนแรก: ผู้ดูแลฐานข้อมูลเพิ่มด้วย SQL (หน้า "ตารางที่ต้องใช้")
+  CONTACT_ORG: pick('CONTACT_ORG'), CONTACT_NAME: pick('CONTACT_NAME'), CONTACT_PHONE: pick('CONTACT_PHONE'),
+  CONTACT_EMAIL: pick('CONTACT_EMAIL'), CONTACT_LINE: pick('CONTACT_LINE'), CONTACT_URL: pick('CONTACT_URL'),
   TZ: 'Asia/Bangkok',
 };
 export {};

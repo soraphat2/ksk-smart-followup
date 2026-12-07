@@ -99,6 +99,19 @@ export function settingsRouter(): Router {
     return res.status(500).json({ error: 'เกิดข้อผิดพลาด: ' + errMsg(e) });
   };
 
+  /* คู่มือ + ช่องทางติดต่อผู้พัฒนา + เวอร์ชัน (ค่าติดต่อปรับได้ด้วย CONTACT_* ใน env) */
+  r.get('/help', (req, res) => {
+    const env = (k: string, d = '') => (process.env[k] ?? '').trim() || d;
+    res.render('help', {
+      SITE: sc().SITE, user: req.session.user,
+      contact: {
+        org: env('CONTACT_ORG', 'กลุ่มงานสุขภาพดิจิทัล โรงพยาบาลเขาสวนกวาง จ.ขอนแก่น'),
+        name: env('CONTACT_NAME'), phone: env('CONTACT_PHONE'), email: env('CONTACT_EMAIL'), line: env('CONTACT_LINE'),
+        issues: env('CONTACT_URL', 'https://github.com/soraphat2/ksk-smart-followup/issues'),
+      },
+    });
+  });
+
   r.get('/settings', async (req, res, next) => {
     try {
       const ctx = sc(), canEdit = canEditSite(req);

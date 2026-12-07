@@ -13,7 +13,7 @@ import { HosSrc, showList } from './hossrc';
 import { parseParams } from './params';
 import { Addr, APPT_SQL, ApptRow, ApptStatus, apptStatus, fetchAppts, hasCancelFilter, isMiss, matchVisits, mooNum, rpstOf, VISIT_SQL, visitMap } from './appt';
 import {
-  addMonths, addYears, arr, buildQs, chunk, cmpTuple, csvLine, errMsg, nf, pad2, rkFmt, safeJson, str, thDate, todayYmd,
+  addDays, addMonths, addYears, arr, buildQs, chunk, cmpTuple, csvLine, errMsg, nf, pad2, rkFmt, safeJson, str, thDate, todayYmd,
 } from './util';
 
 /* ---------- แคชรายการที่เปลี่ยนไม่บ่อย (10 นาที) ---------- */
@@ -106,17 +106,27 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   for (const [c, m] of CLN) clinicName.set(c, m[1]);
   const pClinicNames = src.q('SELECT clinic, name FROM clinic WHERE clinic IN (?)', [clinics], true).catch(() => [] as Row[]);
 
-  /* ---------- SQL หลัก: นัดทั้งหมด + visit ของคลินิก (ดึงพร้อมกัน แล้วจับคู่ในโค้ด) ---------- */
-  const visFrom = addYears(start, -1);
+  /* ---------- SQL หลัก: นัดทั้งหมด + visit ของคลินิก (ดึงพร้อมกัน แล้วจับคู่ในโค้ด) ----------
+   * visit ที่ต้องใช้ = ตั้งแต่วันที่ออกนัดเก่าที่สุด (appdate) ถึงวันนี้ — ไม่ย้อนทั้งปี
+   *  ช่วงหลัก [start, วันนี้] เริ่มดึงพร้อมกับนัดทันที · ช่วงก่อนหน้า [appdate เก่าสุด, start) ดึงต่อเมื่อรู้วันที่ออกนัด */
   const inShow = showList(clinics);
-  const pVisits = src.qAll(VISIT_SQL(), [visFrom, today, clinics], 'o.vstdate, o.hn, cv.clinic');
-  pVisits.catch(() => undefined);
+  const VIS_ORDER = 'o.vstdate, o.hn, cv.clinic';
+  const mainTo = start <= today ? today : '';
+  const pVisMain = mainTo ? src.qAll(VISIT_SQL(), [start, mainTo, clinics], VIS_ORDER) : Promise.resolve([] as Row[]);
+  pVisMain.catch(() => undefined);
   const [apptRows, nameRows, fuSt] = await Promise.all([fetchAppts(src, [clinics, start, end]), pClinicNames, pFuSt]);
   for (const r of nameRows) clinicName.set(String(r.clinic), String(r.name ?? ''));
   let rows: ApptRow[] = apptRows;
-  const SQL_BASE = `-- (1) นัด\n${APPT_SQL(false, hasCancelFilter()).replace('IN (?)', `IN (${inShow})`).replace('BETWEEN ? AND ?', 'BETWEEN :start AND :end')};\n\n`
-    + `-- (2) การมารับบริการของคลินิก\n${VISIT_SQL().replace('BETWEEN ? AND ?', 'BETWEEN :visFrom AND :today').replace('IN (?)', `IN (${inShow})`)};`;
   TM.push(['นัด', Date.now()]);
+  let minApp = start;
+  for (const r of rows) if (/^\d{4}-\d{2}-\d{2}$/.test(r.appdate) && r.appdate < minApp) minApp = r.appdate;
+  const visFrom = minApp;
+  const lastFrom = addYears(start, -1);   // "มารับบริการล่าสุด" (ทุกแผนก) ย้อน 1 ปีเหมือนเดิม — คำสั่งสรุปรายคน ไม่หนัก
+  const preTo = addDays(start, -1) < today ? addDays(start, -1) : today;
+  const pVisPre = minApp < start ? src.qAll(VISIT_SQL(), [minApp, preTo, clinics], VIS_ORDER) : Promise.resolve([] as Row[]);
+  const SQL_BASE = `-- (1) นัด\n${APPT_SQL(false, hasCancelFilter()).replace('IN (?)', `IN (${inShow})`).replace('BETWEEN ? AND ?', 'BETWEEN :start AND :end')};\n\n`
+    + `-- (2) การมารับบริการของคลินิก (ตั้งแต่วันที่ออกนัดเก่าสุด ถึงวันนี้)\n${VISIT_SQL().replace('BETWEEN ? AND ?', 'BETWEEN :visFrom AND :today').replace('IN (?)', `IN (${inShow})`)};`;
+  const pVisits = Promise.all([pVisPre, pVisMain]).then(([a, b]) => [...a, ...b]);
   const clVis = visitMap(await pVisits);
   TM.push(['visit คลินิก', Date.now()]);
   matchVisits(rows, clVis, grace);
@@ -273,8 +283,14 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   const names = new Map<string, string>(), addr = new Map<string, Row>(), phone = new Map<string, string>();
   // ชื่อ / มาล่าสุด / การติดตาม / หมุด — ไม่ขึ้นต่อกัน ดึงพร้อมกัน
   const parts = chunk(hns, 1000);
-  const pLast = Promise.all(parts.map(part => src.q('SELECT hn, MAX(vstdate) AS d FROM ovst WHERE hn IN (?) AND vstdate >= ? GROUP BY hn', [part, visFrom])))
+  const pLast = Promise.all(parts.map(part => src.q('SELECT hn, MAX(vstdate) AS d FROM ovst WHERE hn IN (?) AND vstdate >= ? GROUP BY hn', [part, lastFrom])))
     .catch(e => { console.error('[lastAny]', errMsg(e)); return [] as Row[][]; });
+  // "มารับบริการล่าสุดในคลินิก" ย้อน 1 ปี (คำสั่งสรุปรายคน — visit ที่ดึงมาจับคู่เริ่มจากวันที่ออกนัดเก่าสุดเท่านั้น)
+  const pLastCln = Promise.all(parts.map(part => src.q(`SELECT o.hn, cv.clinic, MAX(o.vstdate) AS d
+      FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
+      WHERE o.hn IN (?) AND cv.clinic IN (?) AND o.vstdate >= ? AND o.vstdate <= ?
+      GROUP BY o.hn, cv.clinic`, [part, clinics, lastFrom, today])))
+    .catch(e => { console.error('[lastCln]', errMsg(e)); return null; });
   const pFu = fuSt.ready && hns.length
     ? Promise.all(parts.map(part => q(fu, `SELECT hn, followup_date, method, result, new_appt_date, staff, note
             FROM ${T.followup} WHERE hospcode = ? AND fy = ? AND hn IN (?)`, [hospcode, fy, part])))
@@ -301,10 +317,13 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   /* ---------- วันที่มารับบริการล่าสุด ---------- */
   const lastAny = new Map<string, string>();
   for (const rs of await pLast) for (const r of rs) lastAny.set(String(r.hn), String(r.d).slice(0, 10));
+  const lcRows = await pLastCln;
+  const lastCln = lcRows ? new Map<string, string>() : null;
+  if (lcRows && lastCln) for (const rs of lcRows) for (const r of rs) lastCln.set(`${r.clinic}|${r.hn}`, String(r.d).slice(0, 10));
   TM.push(['มาล่าสุด', Date.now()]);
   for (const p of patients) {
     const vv = clVis.get(`${p.clinic}|${p.hn}`) ?? [];
-    p.lv_cln = vv.length ? vv[vv.length - 1] : null;
+    p.lv_cln = lastCln ? (lastCln.get(`${p.clinic}|${p.hn}`) ?? null) : (vv.length ? vv[vv.length - 1] : null);
     p.lv_any = lastAny.get(p.hn) ?? null;
   }
   patients.sort((a, b) => cmpTuple([b.n_miss, a.hn, a.clinic], [a.n_miss, b.hn, b.clinic]));   // เรียงแน่นอน ไม่ขึ้นกับลำดับแถวจากฐาน

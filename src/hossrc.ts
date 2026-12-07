@@ -32,24 +32,45 @@ export function mysqlSrc(): HosSrc {
   return { kind: 'mysql', dialect: 'mysql', q, qAll: (sql, params, order, tis) => q(`${sql}\nORDER BY ${order}`, params, tis) };
 }
 
+/** จำนวนหน้าที่ดึงพร้อมกันต่อคำสั่ง (BMS_PAGE_PAR) และจำนวนคำขอ BMS API พร้อมกันสูงสุดต่อ session (BMS_MAX_INFLIGHT) */
+const pagePar = () => Math.min(Math.max(Number(process.env.BMS_PAGE_PAR) || 4, 1), 8);
+const maxInflight = () => Math.min(Math.max(Number(process.env.BMS_MAX_INFLIGHT) || 6, 1), 16);
+
 export function bmsSrc(s: BmsSession): HosSrc {
+  // จำกัดคำขอพร้อมกัน ไม่ให้ยิง BMS API ถี่เกินไป (คำขอที่เกินรอคิว)
+  let inflight = 0;
+  const waiting: Array<() => void> = [];
+  const slot = async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (inflight >= maxInflight()) await new Promise<void>(ok => waiting.push(ok));
+    inflight++;
+    try { return await fn(); } finally { inflight--; waiting.shift()?.(); }
+  };
   const q = async (sql: string, params: unknown[] = []) => {
     if (Date.now() > s.exp) throw new BmsExpired('session ของ HOSxP หมดอายุ — กรุณาเปิดระบบใหม่จาก HOSxP');
     const n = toNamed(sql, params);
-    return bmsSql(s, n.sql, n.params);
+    return slot(() => bmsSql(s, n.sql, n.params));
   };
   return {
     kind: 'bms',
     dialect: s.dialect,
     q,
+    /**
+     * ดึงทุกแถวแบบแบ่งหน้า (BMS API ตัดผลลัพธ์ที่ใหญ่เกิน)
+     * หน้าแรกก่อน — ถ้าเต็มหน้า ดึงหน้าถัดไปทีละชุด (BMS_PAGE_PAR หน้าพร้อมกัน) จนเจอหน้าที่ไม่เต็ม
+     */
     qAll: async (sql, params, order) => {
-      const size = pageSize(), out: Row[] = [];
-      for (let page = 0; page < 500; page++) {
-        const rows = await q(`${sql}\nORDER BY ${order}\nLIMIT ${size} OFFSET ${page * size}`, params);
-        out.push(...rows);
-        if (rows.length < size) return out;
+      const size = pageSize(), par = pagePar(), MAX = 500;
+      const page = (i: number) => q(`${sql}\nORDER BY ${order}\nLIMIT ${size} OFFSET ${i * size}`, params);
+      const out: Row[] = await page(0);
+      if (out.length < size) return out;
+      for (let next = 1; next < MAX; next += par) {
+        const batch = await Promise.all(Array.from({ length: Math.min(par, MAX - next) }, (_, k) => page(next + k)));
+        for (const rows of batch) {
+          out.push(...rows);
+          if (rows.length < size) return out;   // หน้าที่เหลือในชุดนี้ว่างอยู่แล้ว
+        }
       }
-      throw new Error(`ข้อมูลมากเกินไป (เกิน ${500 * size} แถว) — กรุณาเลือกช่วงวันที่ให้สั้นลง`);
+      throw new Error(`ข้อมูลมากเกินไป (เกิน ${MAX * size} แถว) — กรุณาเลือกช่วงวันที่ให้สั้นลง`);
     },
   };
 }

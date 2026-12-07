@@ -207,12 +207,16 @@ export async function bmsRest(s: Pick<BmsSession, 'url' | 'token' | 'mpToken'>, 
   }, conf.timeoutMs);
   let { status, body: r } = await call(s.token);
   // ถูกปฏิเสธด้วย session token → ลอง marketplace-token ของ Add-on (ถ้า HOSxP ส่งมา)
-  if ((status === 401 || status === 403 || status === 501) && s.mpToken && s.mpToken !== s.token) ({ status, body: r } = await call(s.mpToken));
+  const needMp = (st: number, body: any) => st === 401 || st === 403 || st === 501 || /marketplace/i.test(String(body?.Message ?? body?.message ?? body?.error ?? ''));
+  if (needMp(status, r) && s.mpToken && s.mpToken !== s.token) ({ status, body: r } = await call(s.mpToken));
   const mc = r && typeof r === 'object' && 'MessageCode' in r ? Number(r.MessageCode) : status;
   const msg = String((r && (r.Message ?? r.message ?? r.error)) ?? '').slice(0, 300);
   if (status === 401 || (status === 501 && /session|token|expire|unauthori/i.test(msg))) throw new BmsExpired('session ของ HOSxP หมดอายุหรือใช้ไม่ได้ — กรุณาเปิดระบบใหม่จาก HOSxP');
   if (status < 200 || status >= 300 || (mc !== 200 && mc !== 201 && mc !== 204 && mc !== status)) {
-    const why = status === 403 || mc === 403 ? ' — ตรวจว่า Add-on ได้สิทธิ์ READWRITE ตาราง ' + table + ' ใน Marketplace แล้ว' : '';
+    const why = /marketplace token/i.test(msg)
+      ? (s.mpToken ? ' — ตรวจว่า Add-on เปิดใช้งานแล้ว และได้สิทธิ์ READWRITE ตาราง ' + table
+        : ' — ต้องเปิดระบบจากเมนู Add-on ใน HOSxP (Add-on ที่เปิดใช้งานแล้ว) เพื่อให้ได้ marketplace token สำหรับการบันทึก')
+      : status === 403 || mc === 403 ? ' — ตรวจว่า Add-on ได้สิทธิ์ READWRITE ตาราง ' + table + ' ใน Marketplace แล้ว' : '';
     throw new BmsError(`บันทึกข้อมูลผ่าน BMS API ไม่สำเร็จ (${method} ${table}${pk === null ? '' : '/' + pk}): ${msg || 'HTTP ' + status}${why}`, mc || status);
   }
   return r;

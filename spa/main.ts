@@ -152,8 +152,20 @@ async function main() {
   let fresh = false;
   const sid = qs.get('bms-session-id') ?? qs.get('bms_session_id');
   // marketplace-token (API key ของ Add-on ที่ HOSxP ส่งมา) — ใช้เขียนผ่าน /api/rest ถ้า session token ไม่ได้รับสิทธิ์
-  const mp = qs.get('marketplace-token') ?? qs.get('marketplace_token') ?? undefined;
-  for (const k of ['marketplace-token', 'marketplace_token', 'hxp_token']) qs.delete(k);
+  //   ชื่อพารามิเตอร์ที่รองรับ: marketplace-token / marketplace_token / marketplaceToken / hxp_token / hxp-token
+  //   หรือค่าใดก็ได้ที่ขึ้นต้นด้วย "hxp_" (รูปแบบ API key ของ Add-on) — ดูได้จาก URL หรือ #hash
+  const hashQs = new URLSearchParams(location.hash.replace(/^#\??/, ''));
+  const MP_KEYS = ['marketplace-token', 'marketplace_token', 'marketplaceToken', 'hxp_token', 'hxp-token'];
+  let mp: string | undefined;
+  for (const src2 of [qs, hashQs]) {
+    for (const k of MP_KEYS) if (!mp && src2.get(k)) mp = src2.get(k)!;
+    for (const [k, v] of src2) if (!mp && /^hxp_/.test(v) && k !== 'bms-session-id') mp = v;
+  }
+  // แสดงเฉพาะ "ชื่อ" พารามิเตอร์ที่ HOSxP ส่งมา (ไม่แสดงค่า) — ช่วยตรวจว่าได้ marketplace token หรือไม่
+  console.info('[ksk] พารามิเตอร์ที่ได้จาก HOSxP:', [...new Set([...qs.keys(), ...hashQs.keys()])].join(', ') || '(ไม่มี)', '· marketplace token:', mp ? 'มี' : 'ไม่มี');
+  for (const k of MP_KEYS) qs.delete(k);
+  for (const [k, v] of [...qs]) if (/^hxp_/.test(v)) qs.delete(k);
+  if (mp && location.hash) history.replaceState(null, '', location.pathname + location.search);
   if (sid !== null) {
     qs.delete('bms-session-id'); qs.delete('bms_session_id');
     history.replaceState(null, '', href(qs.toString() ? '?' + qs : ''));

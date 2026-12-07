@@ -91,6 +91,10 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
 
   /* ---------- รายการคลินิก ---------- */
   const CLN = new Map<string, ClinicMeta>(CLINICS);
+  // งานที่ไม่ขึ้นต่อกัน เริ่มพร้อมกัน (BMS API ตอบช้าต่อคำขอ — ไม่รอทีละคำสั่ง)
+  const pLabList = labItemList(src);
+  const pFuSt = ensureFu();
+  pLabList.catch(() => undefined); pFuSt.catch(() => undefined);
   const otherClinics = (await otherClinicList(src)).filter(([code]) => !CLINICS.has(code));
   otherClinics.forEach(([code, nm], i) => CLN.set(code, [nm.slice(0, 12), nm, 'badge-other', OTHER_PALETTE[i % OTHER_PALETTE.length]]));
   const sel = new Set(P.clinSel);
@@ -100,22 +104,20 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
 
   const clinicName = new Map<string, string>();
   for (const [c, m] of CLN) clinicName.set(c, m[1]);
-  try {
-    for (const r of await src.q('SELECT clinic, name FROM clinic WHERE clinic IN (?)', [clinics], true))
-      clinicName.set(String(r.clinic), String(r.name ?? ''));
-  } catch { /* ใช้ชื่อ default */ }
+  const pClinicNames = src.q('SELECT clinic, name FROM clinic WHERE clinic IN (?)', [clinics], true).catch(() => [] as Row[]);
 
-  const fuSt = await ensureFu();
-
-  /* ---------- SQL หลัก: นัดทั้งหมด + visit ของคลินิก (สแกนครั้งเดียว แล้วจับคู่ในโค้ด) ---------- */
+  /* ---------- SQL หลัก: นัดทั้งหมด + visit ของคลินิก (ดึงพร้อมกัน แล้วจับคู่ในโค้ด) ---------- */
   const visFrom = addYears(start, -1);
   const inShow = showList(clinics);
-
-  let rows: ApptRow[] = await fetchAppts(src, [clinics, start, end]);
+  const pVisits = src.qAll(VISIT_SQL(), [visFrom, today, clinics], 'o.vstdate, o.hn, cv.clinic');
+  pVisits.catch(() => undefined);
+  const [apptRows, nameRows, fuSt] = await Promise.all([fetchAppts(src, [clinics, start, end]), pClinicNames, pFuSt]);
+  for (const r of nameRows) clinicName.set(String(r.clinic), String(r.name ?? ''));
+  let rows: ApptRow[] = apptRows;
   const SQL_BASE = `-- (1) นัด\n${APPT_SQL(false, hasCancelFilter()).replace('IN (?)', `IN (${inShow})`).replace('BETWEEN ? AND ?', 'BETWEEN :start AND :end')};\n\n`
     + `-- (2) การมารับบริการของคลินิก\n${VISIT_SQL().replace('BETWEEN ? AND ?', 'BETWEEN :visFrom AND :today').replace('IN (?)', `IN (${inShow})`)};`;
   TM.push(['นัด', Date.now()]);
-  const clVis = rows.length ? visitMap(await src.qAll(VISIT_SQL(), [visFrom, today, clinics], 'o.vstdate, o.hn, cv.clinic')) : new Map<string, string[]>();
+  const clVis = visitMap(await pVisits);
   TM.push(['visit คลินิก', Date.now()]);
   matchVisits(rows, clVis, grace);
   TM.push(['จับคู่', Date.now()]);
@@ -170,8 +172,8 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
         let m = latest.get(hn); if (!m) { m = new Map(); latest.set(hn, m); } m.set(k, v);
       };
       const riskFrom = addMonths(today, -RISK_MONTHS);
-      for (const part of chunk(allHn, 400)) {
-        if (codes.length) {
+      await Promise.all(chunk(allHn, 400).map(async part => {
+        await Promise.all([codes.length ? (async () => {
           const lr = await src.qAll(`SELECT lh.hn, lh.order_date AS dt, lo.lab_items_code AS cd, lo.lab_order_result AS res
               FROM lab_head lh JOIN lab_order lo ON lo.lab_order_number = lh.lab_order_number
               WHERE lh.hn IN (?) AND lo.lab_items_code IN (?)
@@ -182,8 +184,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
             const m = /-?\d+(?:\.\d+)?/.exec(String(r.res ?? ''));
             if (m) put(String(r.hn), 'L:' + r.cd, [parseFloat(m[0]), String(r.dt).slice(0, 10)]);
           }
-        }
-        if (vf.length) {
+        })() : null, vf.length ? (async () => {
           // vf มาจาก RISK_VITALS เท่านั้น จึงต่อเป็นชื่อคอลัมน์ได้อย่างปลอดภัย
           const selCols = vf.map(f => 's.' + f).join(', ');
           const vr = await src.qAll(`SELECT o.hn, o.vstdate AS dt, ${selCols}
@@ -195,8 +196,8 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
             if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) continue;
             put(String(r.hn), 'V:' + f, [Number(v), String(r.dt).slice(0, 10)]);
           }
-        }
-      }
+        })() : null]);
+      }));
       const hit = (c: Criterion, v: number) => {
         switch (c.op) {
           case 'ge': return v >= c.a;
@@ -270,10 +271,19 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
 
   /* ---------- ชื่อ / ที่อยู่ / เบอร์ (เฉพาะคนที่ขาดนัด) ---------- */
   const names = new Map<string, string>(), addr = new Map<string, Row>(), phone = new Map<string, string>();
-  for (const part of chunk(hns, 1000)) {
-    const pr = await src.q(`SELECT hn, pname, fname, lname, chwpart, amppart, tmbpart, moopart,
+  // ชื่อ / มาล่าสุด / การติดตาม / หมุด — ไม่ขึ้นต่อกัน ดึงพร้อมกัน
+  const parts = chunk(hns, 1000);
+  const pLast = Promise.all(parts.map(part => src.q('SELECT hn, MAX(vstdate) AS d FROM ovst WHERE hn IN (?) AND vstdate >= ? GROUP BY hn', [part, visFrom])))
+    .catch(e => { console.error('[lastAny]', errMsg(e)); return [] as Row[][]; });
+  const pFu = fuSt.ready && hns.length
+    ? Promise.all(parts.map(part => q(fu, `SELECT hn, followup_date, method, result, new_appt_date, staff, note
+            FROM ${T.followup} WHERE hospcode = ? AND fy = ? AND hn IN (?)`, [hospcode, fy, part])))
+    : Promise.resolve([] as Row[][]);
+  const pGeo = fuSt.ready ? q(fu, `SELECT code, lat, lng FROM ${T.geo} WHERE hospcode = ?`, [hospcode]).catch(() => [] as Row[]) : Promise.resolve([] as Row[]);
+  pFu.catch(() => undefined);
+  for (const pr of await Promise.all(parts.map(part => src.q(`SELECT hn, pname, fname, lname, chwpart, amppart, tmbpart, moopart,
                                        mobile_phone_number, hometel, informtel
-                                FROM patient WHERE hn IN (?)`, [part], true);
+                                FROM patient WHERE hn IN (?)`, [part], true)))) {
     for (const r of pr) {
       const hn = String(r.hn);
       names.set(hn, `${r.pname ?? ''}${r.fname ?? ''} ${r.lname ?? ''}`.trim());
@@ -290,12 +300,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
 
   /* ---------- วันที่มารับบริการล่าสุด ---------- */
   const lastAny = new Map<string, string>();
-  try {
-    for (const part of chunk(hns, 1000)) {
-      for (const r of await src.q('SELECT hn, MAX(vstdate) AS d FROM ovst WHERE hn IN (?) AND vstdate >= ? GROUP BY hn', [part, visFrom]))
-        lastAny.set(String(r.hn), String(r.d).slice(0, 10));
-    }
-  } catch (e) { console.error('[lastAny]', errMsg(e)); }
+  for (const rs of await pLast) for (const r of rs) lastAny.set(String(r.hn), String(r.d).slice(0, 10));
   TM.push(['มาล่าสุด', Date.now()]);
   for (const p of patients) {
     const vv = clVis.get(`${p.clinic}|${p.hn}`) ?? [];
@@ -307,16 +312,10 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   /* ---------- การติดตาม ---------- */
   const fuCnt = new Map<string, number>();
   const fuRecs = new Map<string, Row[]>();
-  if (fuSt.ready && hns.length) {
-    for (const part of chunk(hns, 1000)) {
-      for (const r of await q(fu, `SELECT hn, COUNT(*) AS c FROM ${T.followup} WHERE hospcode = ? AND fy = ? AND hn IN (?) GROUP BY hn`, [hospcode, fy, part]))
-        fuCnt.set(String(r.hn), Number(r.c));
-      for (const r of await q(fu, `SELECT hn, followup_date, method, result, new_appt_date, staff, note
-            FROM ${T.followup} WHERE hospcode = ? AND fy = ? AND hn IN (?)`, [hospcode, fy, part])) {
-        const k = String(r.hn);
-        const a = fuRecs.get(k); if (a) a.push(r); else fuRecs.set(k, [r]);
-      }
-    }
+  for (const rs of await pFu) for (const r of rs) {   // จำนวนครั้ง = จำนวนแถว (ไม่ต้องถามฐานซ้ำ)
+    const k = String(r.hn);
+    const a = fuRecs.get(k); if (a) a.push(r); else fuRecs.set(k, [r]);
+    fuCnt.set(k, (fuCnt.get(k) ?? 0) + 1);
   }
   for (const p of patients) p.fu = fuCnt.get(p.hn) ?? 0;
 
@@ -383,10 +382,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
     return o;
   };
   const geo = new Map<string, [number, number]>();
-  if (fuSt.ready) {
-    try { for (const r of await q(fu, `SELECT code, lat, lng FROM ${T.geo} WHERE hospcode = ?`, [hospcode])) geo.set(String(r.code), [Number(r.lat), Number(r.lng)]); }
-    catch { /* ผู้ใช้ปักหมุดใหม่ได้ */ }
-  }
+  for (const r of await pGeo) geo.set(String(r.code), [Number(r.lat), Number(r.lng)]);   // หมุดที่ยังไม่มี ผู้ดูแลปักใหม่ได้
   const rpstMeta = {
     units: [...rpstRows.values()].map(r => ({
       code: r.code, name: r.name, tmb: r.tmb, n_hn: r.hnset.size, appt: r.appt, fu_none: r.fu_none, clinic: r.clinic,
@@ -402,7 +398,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
     for (const p of patients) p.risk = riskHits.get(p.hn) ?? [];
     patients.sort((x, y) => cmpTuple([-(x.risk!.length), x.fu, -x.n_miss, x.hn, x.clinic], [-(y.risk!.length), y.fu, -y.n_miss, y.hn, y.clinic]));
   }
-  const labList = await labItemList(src);
+  const labList = await pLabList;
   const riskJs = {
     labs: Object.entries(RISK_LABS).map(([k, v]) => [k, v[0], v[1]]),
     vitals: Object.entries(RISK_VITALS).map(([k, v]) => [k, v[0], v[1]]),

@@ -14,10 +14,10 @@ import tablesTpl from '../views/tables.ejs?raw';
 import pkg from '../package.json';
 import { bmsCfg, loadConfig, sc, siteStore } from '../src/config';
 import { BmsError, BmsExpired, BmsSession, openSession, validSessionId } from '../src/bms';
-import { checkHosxpTables, ensureFu, hosxpTableDdl, logAccess, useFuDb } from '../src/db';
+import { checkHosxpTables, hosxpTableDdl, logAccess, useFuDb } from '../src/db';
 import { bmsSrc } from '../src/hossrc';
 import { ctxFor } from '../src/sites';
-import { roleOf } from '../src/roles';
+import { listAdmins, roleOf, userKey } from '../src/roles';
 import { buildReport } from '../src/report';
 import { bmsFuDb } from './fudb';
 import { dispatch, installFetch, parseQuery, setSpaCtx, SpaSession } from './server';
@@ -28,34 +28,67 @@ const KEY = 'ksk-followup.bms';
 const base = location.pathname.replace(/[^/]*$/, '');   // โฟลเดอร์ของแอป เช่น "/"
 const href = (q = '') => base + q;
 
-/* ---------- แสดงหน้า: render EJS → แทนที่เอกสาร → โหลดสคริปต์ของหน้าตามลำดับ ---------- */
+/* ---------- แสดงหน้า: render EJS → แทนที่เอกสาร → โหลดสคริปต์ของหน้าตามลำดับ ----------
+ * เปลี่ยนหน้าโดยไม่โหลดใหม่: ไลบรารีจาก CDN ที่โหลดแล้วไม่โหลดซ้ำ · stylesheet เดิมใช้ต่อ (ไม่กระพริบ)
+ * สคริปต์ของหน้าเอง (static/*.js) รันใหม่ทุกครั้ง — ทุกไฟล์ห่อด้วย IIFE จึงรันซ้ำได้
+ */
+const loadedLibs = new Set<string>();
+const isLib = (src: string) => /^https?:\/\//i.test(src) && !src.startsWith(location.origin);
+let renderSeq = 0;
 async function show(view: string, locals: Record<string, unknown>) {
+  const seq = ++renderSeq;
   const html = ejs.render(TPL[view], { V, SPA: true, csrf: '', ...locals });
   const doc = new DOMParser().parseFromString(html, 'text/html');
   document.title = doc.title;
   document.documentElement.lang = doc.documentElement.lang || 'th';
   const scripts: HTMLScriptElement[] = [];
+  const isJs = (x: Element) => x.tagName === 'SCRIPT' && (!(x as HTMLScriptElement).type || /javascript/.test((x as HTMLScriptElement).type));
+  const keepCss = new Map<string, Element>();
+  document.head.querySelectorAll('link[rel="stylesheet"]').forEach(l => keepCss.set(l.getAttribute('href') || '', l));
   const adopt = (from: Element, to: Element) => {
     to.replaceChildren(...[...from.childNodes].map(n => {
+      if (n.nodeType === 1 && (n as Element).matches('link[rel="stylesheet"]') && keepCss.has((n as Element).getAttribute('href') || ''))
+        return keepCss.get((n as Element).getAttribute('href') || '')!;
       const x = document.importNode(n, true) as Element;
-      if (x.nodeType === 1) x.querySelectorAll?.('script').forEach(s => { if (!s.type || /javascript/.test(s.type)) scripts.push(s as HTMLScriptElement); });
-      if (x.nodeType === 1 && x.tagName === 'SCRIPT' && (!(x as HTMLScriptElement).type || /javascript/.test((x as HTMLScriptElement).type))) scripts.push(x as HTMLScriptElement);
+      if (x.nodeType === 1) {
+        if (isJs(x)) scripts.push(x as HTMLScriptElement);
+        x.querySelectorAll?.('script').forEach(sc2 => { if (isJs(sc2)) scripts.push(sc2 as HTMLScriptElement); });
+      }
       return x;
     }));
   };
+  // ล้างสถานะ modal ของหน้าก่อน (bootstrap ใส่ไว้ที่ body)
+  for (const a of [...document.body.attributes]) document.body.removeAttribute(a.name);
   adopt(doc.head, document.head);
   for (const a of [...doc.body.attributes]) document.body.setAttribute(a.name, a.value);
   adopt(doc.body, document.body);
+  window.scrollTo(0, 0);
   for (const old of scripts) {          // สคริปต์ที่ใส่ด้วย DOM ไม่ทำงานเอง → สร้างใหม่ทีละตัว (รอให้โหลดเสร็จตามลำดับเดิม)
+    if (seq !== renderSeq) return;      // ผู้ใช้เปลี่ยนหน้าอีกแล้ว
+    const src = old.getAttribute('src') || '';
+    if (src && isLib(src) && loadedLibs.has(src)) { old.remove(); continue; }
     const s = document.createElement('script');
     for (const a of [...old.attributes]) s.setAttribute(a.name, a.value);
     s.textContent = old.textContent;
     await new Promise<void>(ok => {
       if (!s.src) { old.replaceWith(s); return ok(); }
-      s.onload = s.onerror = () => ok();
+      s.onload = () => { if (isLib(src)) loadedLibs.add(src); ok(); };
+      s.onerror = () => ok();
       old.replaceWith(s);
     });
   }
+}
+/** แถบ "กำลังประมวลผล" ระหว่างเปลี่ยนตัวกรอง (หน้าเดิมยังอยู่ ไม่ขาวทั้งจอ) */
+function busy(on: boolean) {
+  let el = document.getElementById('spaBusy');
+  if (!on) { el?.remove(); return; }
+  if (el) return;
+  el = document.createElement('div');
+  el.id = 'spaBusy';
+  el.setAttribute('role', 'status');
+  el.style.cssText = 'position:fixed;inset:0;z-index:3000;background:rgba(238,243,248,.55);display:flex;align-items:flex-start;justify-content:center;padding-top:22vh;font:500 15px Prompt,system-ui,sans-serif;color:#1f2d3d';
+  el.innerHTML = '<div style="background:#fff;border-radius:12px;padding:14px 22px;box-shadow:0 6px 24px rgba(15,40,80,.15)"><span style="display:inline-block;width:16px;height:16px;border:3px solid #cfe0f3;border-top-color:#2f80ed;border-radius:50%;vertical-align:-3px;margin-right:8px;animation:spaR 1s linear infinite"></span>กำลังประมวลผล…</div><style>@keyframes spaR{to{transform:rotate(360deg)}}</style>';
+  document.body.appendChild(el);
 }
 const notice = (title: string, message: string, extra: Record<string, unknown> = {}) =>
   show('notice', { title, message, settingsLink: false, logoutForm: false, SITE: sc().SITE, ...extra });
@@ -135,16 +168,35 @@ async function main() {
     setSpaCtx({ session, role, render: (view, locals) => { void show(view, { ...common, ...locals }); } });
     if (fresh) void logAccess(user.username, 'login', null, `bms ${bms.dialect} ${bms.version} spa`.slice(0, 255), '', bms.hospcode);
 
-    // 3) ลิงก์/ฟอร์มภายในแอป (ไม่มีเซิร์ฟเวอร์ให้จัดเส้นทาง → ใช้ ?page=)
+    // 3) เปลี่ยนหน้าภายในแอปโดยไม่โหลดใหม่ (ไม่มีเซิร์ฟเวอร์ให้จัดเส้นทาง → ใช้ ?page=)
+    //    ค่าที่ดึงแล้ว (ค่าตั้งโรงพยาบาล, บทบาท, รายชื่อคลินิก/LAB, สถานะตาราง) อยู่ในหน่วยความจำ → เปลี่ยนตัวกรองเร็วขึ้นมาก
+    const pageOf = (u: URL) => u.searchParams.get('page') || (/\/(settings|tables)$/.exec(u.pathname)?.[1] ?? '');
+    const sameApp = (u: URL) => u.origin === location.origin && u.pathname.startsWith(base) && !/\/(static|assets)\//.test(u.pathname);
+    const canonical = (u: URL) => {   // settings → ?page=settings (ลิงก์ในหน้าเขียนแบบสัมพัทธ์เหมือนโหมด Dedicated)
+      const pg = pageOf(u);
+      const q = new URLSearchParams(u.search); q.delete('page');
+      if (pg) q.set('page', pg);
+      const qs2 = q.toString();
+      return href(qs2 ? '?' + qs2 : '');
+    };
+    const route = async (url: string, push: boolean) => {
+      if (push) history.pushState(null, '', url);
+      busy(true);
+      try { await render(); } finally { busy(false); }
+    };
+    (window as any).KSK_RELOAD = () => void route(location.href, false);
+    (window as any).KSK_LOGIN_URL = href('?page=login');
+    addEventListener('popstate', () => void route(location.href, false));
+
     document.addEventListener('click', e => {
       const a = (e.target as Element).closest?.('a[href]') as HTMLAnchorElement | null;
-      if (!a || a.target === '_blank' || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey) return;
-      const u = new URL(a.getAttribute('href')!, location.href);
-      if (u.origin !== location.origin) return;
-      const page = u.pathname.slice(base.length);
-      if (page === 'settings' || page === 'tables') { e.preventDefault(); location.href = href('?page=' + page); return; }
+      if (!a || a.target === '_blank' || a.hasAttribute('download') || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const raw = a.getAttribute('href') || '';
+      if (raw.startsWith('#') || /^(javascript|mailto|tel):/i.test(raw)) return;
+      const u = new URL(raw, location.href);
+      if (!sameApp(u)) return;
+      e.preventDefault();
       if (u.searchParams.has('export')) {
-        e.preventDefault();
         void (async () => {
           a.classList.add('disabled');
           try {
@@ -153,7 +205,9 @@ async function main() {
           } catch (err) { alert('ส่งออกไม่สำเร็จ: ' + (err instanceof Error ? err.message : err)); }
           finally { a.classList.remove('disabled'); }
         })();
+        return;
       }
+      void route(canonical(u), true);
     }, true);
     document.addEventListener('submit', e => {
       const f = e.target as HTMLFormElement;
@@ -162,30 +216,47 @@ async function main() {
         void logAccess(user.username, 'logout', null, 'spa', '');
         clearSession();
         void notice('ออกจากระบบแล้ว', 'เปิดใหม่ได้จากเมนู Add-on ใน HOSxP');
+        return;
       }
+      if ((f.method || 'get').toLowerCase() !== 'get' || e.defaultPrevented) return;
+      const u = new URL(f.getAttribute('action') || location.href, location.href);
+      if (!sameApp(u)) return;
+      e.preventDefault();
+      const fd = new FormData(f);
+      const sub = (e as SubmitEvent).submitter as HTMLButtonElement | null;
+      if (sub?.name) fd.append(sub.name, sub.value);
+      u.search = new URLSearchParams(fd as any).toString();
+      void route(canonical(u), true);
     }, true);
 
     // 4) หน้า
-    const page = qs.get('page') || '';
-    try {
-      if (page === 'settings') { await dispatch('GET', '/settings', {}, {}); return; }
-      if (page === 'tables') {
-        const status = await checkHosxpTables();
-        return show('tables', { ...common, dialect: bms.dialect, prefix: '', status,
-          ddl: { mysql: hosxpTableDdl('mysql', tablePrefix()), pg: hosxpTableDdl('pg', tablePrefix()) } });
+    const render = async () => {
+      const cur = new URL(location.href);
+      const page = pageOf(cur);
+      try {
+        if (page === 'login') { clearSession(); return needLaunch('session หมดอายุ'); }
+        if (page === 'settings') { await dispatch('GET', '/settings', {}, {}); return; }
+        if (page === 'tables') {
+          const [status, admins] = await Promise.all([checkHosxpTables(), listAdmins(bms.hospcode)]);
+          return show('tables', { ...common, dialect: bms.dialect, status, admins, myKey: userKey(fakeReq), myName: bms.name,
+            hospcode: bms.hospcode, ddl: { mysql: hosxpTableDdl('mysql', tablePrefix()), pg: hosxpTableDdl('pg', tablePrefix()) } });
+        }
+        if (!sc().CLINICS.size) {
+          return notice('ยังไม่ได้ตั้งค่าคลินิก', 'ยังไม่มีคลินิกหลักของโรงพยาบาลนี้ — ผู้ดูแลระบบไปที่หน้า "ตั้งค่าโรงพยาบาล" เพื่อเลือกคลินิก', { settingsLink: true });
+        }
+        const r = await buildReport(src, parseQuery(cur.search), { ...user, role }, '');
+        if (r.kind === 'csv') { download(r.filename, r.body); return; }
+        await show('index', { ...common, ...r.vm });
+      } catch (e) {
+        if (e instanceof BmsExpired) { clearSession(); return needLaunch(e.message); }
+        console.error(e);
+        return notice('เกิดข้อผิดพลาด', e instanceof Error ? e.message : String(e));
       }
-      if (!sc().CLINICS.size) {
-        return notice('ยังไม่ได้ตั้งค่าคลินิก', 'ยังไม่มีคลินิกหลักของโรงพยาบาลนี้ — ไปที่หน้า "ตั้งค่าโรงพยาบาล" เพื่อเลือกคลินิก', { settingsLink: true });
-      }
-      await ensureFu();
-      const r = await buildReport(src, parseQuery(location.search), { ...user, role }, '');
-      if (r.kind === 'csv') { download(r.filename, r.body); return; }
-      await show('index', { ...common, ...r.vm });
-    } catch (e) {
-      if (e instanceof BmsExpired) { clearSession(); return needLaunch(e.message); }
-      console.error(e);
-      return notice('เกิดข้อผิดพลาด', e instanceof Error ? e.message : String(e));
-    }
+    };
+    // URL แบบ /settings (ถ้า host ส่ง index.html ให้ทุกเส้นทาง) → แปลงเป็น ?page=settings
+    const first = new URL(location.href);
+    if (first.pathname !== base) history.replaceState(null, '', canonical(first));
+    await render();
   });
 }
 const tablePrefix = () => ((globalThis as any).__ENV__.FU_TABLE_PREFIX as string) ?? 'ksk_';

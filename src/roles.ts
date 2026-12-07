@@ -9,7 +9,8 @@
  *   2) SITE_ADMINS ใน env — รูปแบบ  รหัสรพ:doctor_code  คั่นด้วย ,  เช่น 11011:0123,11011:0456
  *   3) SITE_ADMIN_POSITIONS ใน env — ตำแหน่งใน HOSxP (ค่าเริ่มต้นว่าง = ไม่ให้สิทธิ์ด้วยตำแหน่ง)
  *   4) บัญชีสำรองของผู้ติดตั้งระบบ (local)
- * (หลายโรงพยาบาล) โรงพยาบาลที่ยังไม่มีผู้ดูแลเลย: ผู้ใช้ HOSxP คนแรกกด "ขอเป็นผู้ดูแล" ได้ครั้งเดียว (ปิดได้ด้วย SITE_ALLOW_CLAIM=0)
+ * ผู้ดูแลคนแรกของโรงพยาบาล: ผู้ดูแลฐานข้อมูลเพิ่มแถวใน site_admin ด้วย SQL (หน้า "ตารางที่ต้องใช้" สร้างคำสั่งให้)
+ *   หรือ SITE_ADMINS · ปุ่ม "ขอเป็นผู้ดูแลคนแรก" เปิดได้ด้วย SITE_ALLOW_CLAIM=1 (ปิดเป็นค่าเริ่มต้น)
  */
 import { NextFunction, Request, Response } from 'express';
 import { sc } from './config';
@@ -26,7 +27,8 @@ const envList = (k: string) => (process.env[k] ?? '').split(',').map(x => x.trim
 const adminPositions = () => envList('SITE_ADMIN_POSITIONS').map(x => x.toLowerCase());
 const envAdmins = (hc: string) => envList('SITE_ADMINS')
   .map(x => x.split(':')).filter(([h, k]) => h === hc && k).map(([, k]) => 'dr:' + k);
-const claimAllowed = () => !/^(0|false|no|off)$/i.test(process.env.SITE_ALLOW_CLAIM ?? '');
+/** ปุ่ม "ขอเป็นผู้ดูแลคนแรก" ปิดเป็นค่าเริ่มต้น (ผู้ใช้ทั่วไปไม่ควรเห็น) — ผู้ดูแลคนแรกเพิ่มด้วย SITE_ADMINS หรือ SQL ในฐาน */
+const claimAllowed = () => /^(1|true|yes|on)$/i.test(process.env.SITE_ALLOW_CLAIM ?? '');
 
 /** รหัสประจำตัวผู้ใช้ที่ใช้เทียบสิทธิ์: doctor_code จาก HOSxP (คงที่ ไม่ขึ้นกับชื่อ) ถ้าไม่มีใช้ชื่อผู้ใช้ */
 export function userKey(req: Request): string {

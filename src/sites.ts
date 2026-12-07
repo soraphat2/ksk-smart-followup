@@ -4,7 +4,7 @@
  * ลำดับการหาค่าของโรงพยาบาล hospcode:
  *   1) ตาราง site_config ในฐานบันทึกการติดตาม (แก้ได้ที่หน้า "ตั้งค่าโรงพยาบาล")
  *   2) ค่ากลางจาก config/site.json / SITE_PRESET ถ้า hospital.code ตรงกัน (หรือระบบโหมดโรงพยาบาลเดียว)
- *   3) ตรวจจาก HOSxP ของโรงพยาบาลนั้นอัตโนมัติ แล้วบันทึกเป็น source = 'auto' ให้ผู้ใช้ตรวจภายหลัง
+ *   3) ตรวจจาก HOSxP ของโรงพยาบาลนั้นอัตโนมัติ (เก็บในหน่วยความจำเท่านั้น — บันทึกลงฐานเมื่อผู้ดูแลกด "บันทึก" ในหน้าตั้งค่า)
  */
 import { bmsCfg, buildCtx, CLINIC_PALETTE, DEFAULT_CTX, defaultSite, DEFAULT_LABS, Site, SiteCtx } from './config';
 import { ensureFu, fu, fuUpsert, q, T } from './db';
@@ -64,8 +64,8 @@ export async function ctxFor(hospcode: string, src: HosSrc | null): Promise<Site
     } catch (e) { console.error('[site_config]', errMsg(e)); }
     if (!ctx && (!isMulti() || DEFAULT_CTX.hospcode === hospcode)) ctx = { ...DEFAULT_CTX, hospcode };
     if (!ctx && src) {
+      // ไม่บันทึกลงฐานเอง: ผู้ใช้ไม่ได้สั่ง และผู้ใช้ทั่วไปไม่มีสิทธิ์แก้ค่าตั้ง — ผู้ดูแลตรวจแล้วกดบันทึกที่หน้าตั้งค่า
       const site = await detectSite(src, hospcode);
-      try { await saveSite(hospcode, site, 'auto', null); } catch (e) { console.error('[site_config] บันทึกค่าอัตโนมัติไม่สำเร็จ:', errMsg(e)); }
       ctx = buildCtx(site, hospcode, true);
       console.log(`[site] โรงพยาบาลใหม่ ${hospcode} (${site.hospital.name}) — ตั้งค่าอัตโนมัติ: คลินิก ${site.clinics.length}, LAB ${Object.values(site.labs).filter(l => l.codes.length).length}`);
     }

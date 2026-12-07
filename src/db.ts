@@ -133,7 +133,9 @@ export let hosTis: Pool;
 export let fu: FuDb;
 export let T = { followup: '', geo: '', users: '', log: '', site: '', admin: '' };
 export const tableNames = (prefix: string, kind: FuKind = 'mysql') => {
-  const qt = (n: string) => (kind === 'pg' ? `"${prefix}${n}"` : '`' + prefix + n + '`');
+  // ชื่อตัวพิมพ์เล็ก/ตัวเลข/_ ไม่ต้องครอบ (SQL มาตรฐาน ใช้ได้ทุกฐาน) — ครอบเฉพาะคำนำหน้าที่มีอักขระอื่น
+  const plain = /^[a-z0-9_]*$/.test(prefix);
+  const qt = (n: string) => (plain ? prefix + n : kind === 'pg' ? `"${prefix}${n}"` : '`' + prefix + n + '`');
   return { followup: qt('missed_appt_followup'), geo: qt('rpst_geo'), users: qt('app_users'), log: qt('access_log'), site: qt('site_config'), admin: qt('site_admin') };
 };
 
@@ -383,12 +385,11 @@ export function hosxpTableDdl(kind: FuKind, prefix: string, keys: readonly Hosxp
 }
 /** ตรวจว่าตารางในฐาน HOSxP มีครบหรือยัง (คืนชื่อที่ยังไม่มี/ใช้ไม่ได้) */
 export async function checkHosxpTables(): Promise<Array<{ key: string; name: string; ok: boolean; error?: string }>> {
-  const out: Array<{ key: string; name: string; ok: boolean; error?: string }> = [];
-  for (const k of spaKeys ?? HOSXP_TABLE_KEYS) {
-    const name = T[k];
-    try { await fu.query(`SELECT 1 FROM ${name} LIMIT 1`); out.push({ key: k, name: name.replace(/[`"]/g, ''), ok: true }); }
-    catch (e) { out.push({ key: k, name: name.replace(/[`"]/g, ''), ok: false, error: errMsg(e) }); }
-  }
+  const out = await Promise.all((spaKeys ?? HOSXP_TABLE_KEYS).map(async k => {   // ตรวจทุกตารางพร้อมกัน
+    const name = T[k], bare = name.replace(/[`"]/g, '');
+    try { await fu.query(`SELECT 1 FROM ${name} LIMIT 1`); return { key: k as string, name: bare, ok: true }; }
+    catch (e) { return { key: k as string, name: bare, ok: false, error: errMsg(e) }; }
+  }));
   spaMissing = out.filter(x => !x.ok && x.key !== 'admin').map(x => x.name);
   return out;
 }

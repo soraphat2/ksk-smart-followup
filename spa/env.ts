@@ -21,7 +21,7 @@ const pick = (k: string, d = '') => (V['VITE_' + k] ?? d);
   SITE_PRESET: pick('SITE_PRESET', 'khaosuankwang'),
   SITE_ADMINS: pick('SITE_ADMINS'),
   SITE_ADMIN_POSITIONS: pick('SITE_ADMIN_POSITIONS'),
-  SITE_ALLOW_CLAIM: pick('SITE_ALLOW_CLAIM', '1'),
+  SITE_ALLOW_CLAIM: pick('SITE_ALLOW_CLAIM', '0'),   // ผู้ดูแลคนแรก: ผู้ดูแลฐานข้อมูลเพิ่มด้วย SQL (หน้า "ตารางที่ต้องใช้")
   TZ: 'Asia/Bangkok',
 };
 export {};

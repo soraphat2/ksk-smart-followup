@@ -11,7 +11,7 @@
   async function api(url, opt = {}) {
     const r = await fetch(url, { credentials: 'same-origin', ...opt, headers: { 'X-CSRF-Token': B.csrf, ...(opt.body ? { 'Content-Type': 'application/json' } : {}), ...(opt.headers || {}) } });
     const d = await r.json().catch(() => ({}));
-    if (d.login) { location.href = 'login'; throw new Error(d.error); }
+    if (d.login) { location.href = window.KSK_LOGIN_URL || 'login'; throw new Error(d.error); }
     if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
     return d;
   }

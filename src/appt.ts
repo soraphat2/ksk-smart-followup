@@ -35,10 +35,31 @@ export function matchVisits(rows: ApptRow[], clVis: Map<string, string[]>, grace
  * SQL นัด (กลุ่มตาม hn/คลินิก/วันนัด) — พารามิเตอร์: [clinics[], start, end, hn?]
  * noCancel = ตัดนัดที่ยกเลิก (oapp_status_id = 4) — HOSxP บางรุ่นไม่มีคอลัมน์นี้ ใช้ fetchAppts() ซึ่งข้ามเงื่อนไขให้เอง
  */
-export const APPT_SQL = (oneHn = false, noCancel = true) => `SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
+/*
+ * คำสั่ง SQL เขียนเป็นข้อความเต็มทุกแบบ (ไม่ต่อชิ้นส่วนเงื่อนไขเข้าไปกลางคำสั่ง) และเป็น SQL มาตรฐาน
+ * ที่รันได้ทั้ง MySQL, MariaDB และ PostgreSQL — ค่าทุกตัวส่งเป็นพารามิเตอร์ (?)
+ */
+const APPT_ALL = `SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
 FROM oapp a
-WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ?${oneHn ? ' AND a.hn = ?' : ''}${noCancel ? '\n  AND (a.oapp_status_id IS NULL OR a.oapp_status_id <> 4)' : ''}
+WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ?
+  AND (a.oapp_status_id IS NULL OR a.oapp_status_id <> 4)
 GROUP BY a.hn, a.clinic, a.nextdate`;
+const APPT_ALL_NOSTATUS = `SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
+FROM oapp a
+WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ?
+GROUP BY a.hn, a.clinic, a.nextdate`;
+const APPT_ONE = `SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
+FROM oapp a
+WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ? AND a.hn = ?
+  AND (a.oapp_status_id IS NULL OR a.oapp_status_id <> 4)
+GROUP BY a.hn, a.clinic, a.nextdate`;
+const APPT_ONE_NOSTATUS = `SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
+FROM oapp a
+WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ? AND a.hn = ?
+GROUP BY a.hn, a.clinic, a.nextdate`;
+/** นัด (ไม่นับนัดยกเลิก oapp_status_id = 4 ถ้ามีคอลัมน์นี้) · oneHn = เฉพาะผู้ป่วย 1 ราย (พารามิเตอร์ตัวที่ 4) */
+export const APPT_SQL = (oneHn = false, noCancel = true) =>
+  oneHn ? (noCancel ? APPT_ONE : APPT_ONE_NOSTATUS) : (noCancel ? APPT_ALL : APPT_ALL_NOSTATUS);
 
 /** โรงพยาบาลที่ตาราง oapp ไม่มีคอลัมน์ oapp_status_id (จำไว้ ไม่ต้องลองซ้ำ) */
 const noStatusCol = new Set<string>();
@@ -59,9 +80,14 @@ export async function fetchAppts(src: HosSrc, params: unknown[], oneHn = false):
   return (await run(false)).map(toAppt);
 }
 /** SQL การมาคลินิก — พารามิเตอร์: [from, to, clinics[], hn?] */
-export const VISIT_SQL = (oneHn = false) => `SELECT DISTINCT o.hn, cv.clinic, o.vstdate
+const VISIT_ALL = `SELECT DISTINCT o.hn, cv.clinic, o.vstdate
 FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
-WHERE o.vstdate BETWEEN ? AND ? AND cv.clinic IN (?)${oneHn ? ' AND o.hn = ?' : ''}`;
+WHERE o.vstdate BETWEEN ? AND ? AND cv.clinic IN (?)`;
+const VISIT_ONE = `SELECT DISTINCT o.hn, cv.clinic, o.vstdate
+FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
+WHERE o.vstdate BETWEEN ? AND ? AND cv.clinic IN (?) AND o.hn = ?`;
+/** การมารับบริการของคลินิก · oneHn = เฉพาะผู้ป่วย 1 ราย (พารามิเตอร์ตัวที่ 4) */
+export const VISIT_SQL = (oneHn = false) => (oneHn ? VISIT_ONE : VISIT_ALL);
 
 export const toAppt = (r: Record<string, unknown>): ApptRow => ({
   clinic: String(r.clinic), hn: String(r.hn), nextdate: String(r.nextdate).slice(0, 10), appdate: String(r.appdate).slice(0, 10),

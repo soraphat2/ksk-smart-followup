@@ -10,7 +10,7 @@ async function api(path, opts = {}) {
   const res = await fetch(path, { credentials: 'same-origin', ...opts,
     headers: { 'X-CSRF-Token': BOOT.csrf, Accept: 'application/json', ...(opts.headers || {}) } });
   const d = await res.json().catch(() => ({ error: 'เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง' }));
-  if (res.status === 401) { alert(d.error || 'กรุณาเข้าสู่ระบบใหม่'); location.href = 'login'; throw new Error(d.error); }
+  if (res.status === 401) { alert(d.error || 'กรุณาเข้าสู่ระบบใหม่'); location.href = window.KSK_LOGIN_URL || 'login'; throw new Error(d.error); }
   if (!res.ok || d.error) throw new Error(d.error || 'ทำรายการไม่สำเร็จ');
   return d;
 }
@@ -148,7 +148,7 @@ $('ptBody').addEventListener('click', async e => {
   }
 });
 $('ptModal').addEventListener('hidden.bs.modal', () => {
-  if (fuChanged) location.reload();   // รีเฟรชเพื่ออัปเดต KPI และแถบความคืบหน้า
+  if (fuChanged) (window.KSK_RELOAD || (() => location.reload()))();   // รีเฟรชเพื่ออัปเดต KPI และแถบความคืบหน้า (SPA: ไม่โหลดหน้าใหม่ทั้งหมด)
 });
 
 const LAB = BOOT.labs;   // [[key, ชื่อ, หน่วย]] ตามที่ตั้งใน site.json

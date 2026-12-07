@@ -30,7 +30,8 @@
   <% } %>
   <% if (!canEdit) { %>
   <div class="alert alert-secondary d-flex flex-wrap align-items-center gap-2"><i class="bi bi-lock-fill"></i>
-    <div class="flex-grow-1">ดูได้อย่างเดียว — บทบาทของบัญชีนี้คือ <b>ผู้ใช้งาน</b> · การแก้ค่าตั้งทำได้เฉพาะ <b>ผู้ดูแลระบบของโรงพยาบาล</b></div>
+    <div class="flex-grow-1">ดูได้อย่างเดียว — บทบาทของบัญชีนี้คือ <b>ผู้ใช้งาน</b> · การแก้ค่าตั้งทำได้เฉพาะ <b>ผู้ดูแลระบบของโรงพยาบาล</b>
+      <% if (!admins.length) { %><br><span class="small">โรงพยาบาลนี้ยังไม่มีผู้ดูแลระบบ — ผู้ดูแลฐานข้อมูล HOSxP เพิ่มได้<% if (SPA) { %>ตามคำสั่งในหน้า <a href="tables">ตารางที่ต้องใช้</a><% } else { %>ด้วย SITE_ADMINS หรือตาราง site_admin<% } %></span><% } %></div>
     <% if (canClaim) { %>
     <button type="button" class="btn btn-warning btn-sm" id="claimBtn" title="โรงพยาบาลนี้ยังไม่มีผู้ดูแลระบบ"><i class="bi bi-person-badge"></i> ขอเป็นผู้ดูแลระบบคนแรกของโรงพยาบาลนี้</button>
     <% } %>

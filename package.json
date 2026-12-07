@@ -1,6 +1,6 @@
 {
   "name": "ksk-smart-followup",
-  "version": "2.6.1",
+  "version": "2.7.0",
   "private": true,
   "description": "ระบบติดตามผู้ป่วยขาดนัดคลินิกโรคเรื้อรัง (DM/HT/Asthma/COPD ฯลฯ) บน HOSxP — Node.js + TypeScript",
   "main": "dist/server.js",

@@ -121,6 +121,8 @@ function download(name: string, body: string, type = 'text/csv;charset=utf-8') {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
+const T0 = performance.now();
+const tlog = (what: string) => console.info(`[ksk] ${what} @ ${((performance.now() - T0) / 1000).toFixed(2)} วิ`);
 async function main() {
   loadConfig();
   installFetch(base);
@@ -141,6 +143,7 @@ async function main() {
       b = { ...(await openSession(sid)), mpToken: mp };
       sessionStorage.setItem(KEY, JSON.stringify(b));
       fresh = true;
+      tlog('เปิด session');
     } catch (e) {
       clearSession();
       if (e instanceof BmsExpired) return needLaunch(e.message);
@@ -159,11 +162,13 @@ async function main() {
   useFuDb(bmsFuDb(bms));
   const src = bmsSrc(bms);
   const ctx = await ctxFor(bms.hospcode, src);
+  tlog('ค่าตั้งโรงพยาบาล' + (ctx.auto ? ' (เดาจาก HOSxP)' : ''));
   const user = userOf(bms);
   const session: SpaSession = { user, bms, destroy(cb) { clearSession(); cb?.(); } };
   const fakeReq: any = { session, ip: '' };
   await siteStore.run(ctx, async () => {
     const role = await roleOf(fakeReq);
+    tlog('บทบาท');
     const common = { SITE: ctx.SITE, siteAuto: ctx.auto, role, isAdmin: role === 'admin', user };
     setSpaCtx({ session, role, render: (view, locals) => { void show(view, { ...common, ...locals }); } });
     if (fresh) void logAccess(user.username, 'login', null, `bms ${bms.dialect} ${bms.version} spa`.slice(0, 255), '', bms.hospcode);
@@ -244,9 +249,12 @@ async function main() {
         if (!sc().CLINICS.size) {
           return notice('ยังไม่ได้ตั้งค่าคลินิก', 'ยังไม่มีคลินิกหลักของโรงพยาบาลนี้ — ผู้ดูแลระบบไปที่หน้า "ตั้งค่าโรงพยาบาล" เพื่อเลือกคลินิก', { settingsLink: true });
         }
+        const t1 = performance.now();
         const r = await buildReport(src, parseQuery(cur.search), { ...user, role }, '');
         if (r.kind === 'csv') { download(r.filename, r.body); return; }
+        console.info(`[ksk] รายงาน ${((performance.now() - t1) / 1000).toFixed(2)} วิ — ${String((r.vm as any).tmTip ?? '')}`);
         await show('index', { ...common, ...r.vm });
+        tlog('แสดงหน้า');
       } catch (e) {
         if (e instanceof BmsExpired) { clearSession(); return needLaunch(e.message); }
         console.error(e);

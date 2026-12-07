@@ -33,8 +33,8 @@ export function mysqlSrc(): HosSrc {
 }
 
 /** จำนวนหน้าที่ดึงพร้อมกันต่อคำสั่ง (BMS_PAGE_PAR) และจำนวนคำขอ BMS API พร้อมกันสูงสุดต่อ session (BMS_MAX_INFLIGHT) */
-const pagePar = () => Math.min(Math.max(Number(process.env.BMS_PAGE_PAR) || 4, 1), 8);
-const maxInflight = () => Math.min(Math.max(Number(process.env.BMS_MAX_INFLIGHT) || 6, 1), 16);
+const pagePar = () => Math.min(Math.max(Number(process.env.BMS_PAGE_PAR) || 3, 1), 8);
+const maxInflight = () => Math.min(Math.max(Number(process.env.BMS_MAX_INFLIGHT) || 4, 1), 16);
 
 export function bmsSrc(s: BmsSession): HosSrc {
   // จำกัดคำขอพร้อมกัน ไม่ให้ยิง BMS API ถี่เกินไป (คำขอที่เกินรอคิว)

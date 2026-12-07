@@ -79,6 +79,100 @@ export async function fetchAppts(src: HosSrc, params: unknown[], oneHn = false):
   }
   return (await run(false)).map(toAppt);
 }
+/*
+ * นัด + สถานะการมา คำนวณในฐานข้อมูล (ไม่ต้องดึง visit หลายหมื่นแถวมาจับคู่)
+ *  v_before = มาคลินิกครั้งล่าสุด หลังวันทำนัด และก่อนวันนัด
+ *  v_after  = มาคลินิกครั้งแรก ตั้งแต่วันนัด ถึงวันนี้
+ * ช่วง ± เกณฑ์วัน เทียบในโค้ด (ไม่ใช้ฟังก์ชันวันที่ของฐาน) — SQL มาตรฐาน ใช้ได้ MySQL / MariaDB / PostgreSQL
+ * พารามิเตอร์: [วันนี้, clinics[], เริ่ม, สิ้นสุด, hn?]
+ */
+const ST_ALL = `SELECT t.clinic, t.hn, t.nextdate, t.appdate,
+  (SELECT MAX(o.vstdate) FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
+    WHERE o.hn = t.hn AND cv.clinic = t.clinic AND o.vstdate > t.appdate AND o.vstdate < t.nextdate) AS v_before,
+  (SELECT MIN(o.vstdate) FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
+    WHERE o.hn = t.hn AND cv.clinic = t.clinic AND o.vstdate >= t.nextdate AND o.vstdate <= ?) AS v_after
+FROM (SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
+  FROM oapp a
+  WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ?
+    AND (a.oapp_status_id IS NULL OR a.oapp_status_id <> 4)
+  GROUP BY a.hn, a.clinic, a.nextdate) t`;
+const ST_ALL_NOSTATUS = `SELECT t.clinic, t.hn, t.nextdate, t.appdate,
+  (SELECT MAX(o.vstdate) FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
+    WHERE o.hn = t.hn AND cv.clinic = t.clinic AND o.vstdate > t.appdate AND o.vstdate < t.nextdate) AS v_before,
+  (SELECT MIN(o.vstdate) FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
+    WHERE o.hn = t.hn AND cv.clinic = t.clinic AND o.vstdate >= t.nextdate AND o.vstdate <= ?) AS v_after
+FROM (SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
+  FROM oapp a
+  WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ?
+  GROUP BY a.hn, a.clinic, a.nextdate) t`;
+const ST_ONE = `SELECT t.clinic, t.hn, t.nextdate, t.appdate,
+  (SELECT MAX(o.vstdate) FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
+    WHERE o.hn = t.hn AND cv.clinic = t.clinic AND o.vstdate > t.appdate AND o.vstdate < t.nextdate) AS v_before,
+  (SELECT MIN(o.vstdate) FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
+    WHERE o.hn = t.hn AND cv.clinic = t.clinic AND o.vstdate >= t.nextdate AND o.vstdate <= ?) AS v_after
+FROM (SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
+  FROM oapp a
+  WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ? AND a.hn = ?
+    AND (a.oapp_status_id IS NULL OR a.oapp_status_id <> 4)
+  GROUP BY a.hn, a.clinic, a.nextdate) t`;
+const ST_ONE_NOSTATUS = `SELECT t.clinic, t.hn, t.nextdate, t.appdate,
+  (SELECT MAX(o.vstdate) FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
+    WHERE o.hn = t.hn AND cv.clinic = t.clinic AND o.vstdate > t.appdate AND o.vstdate < t.nextdate) AS v_before,
+  (SELECT MIN(o.vstdate) FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn
+    WHERE o.hn = t.hn AND cv.clinic = t.clinic AND o.vstdate >= t.nextdate AND o.vstdate <= ?) AS v_after
+FROM (SELECT a.clinic, a.hn, a.nextdate, MIN(a.vstdate) AS appdate
+  FROM oapp a
+  WHERE a.clinic IN (?) AND a.nextdate BETWEEN ? AND ? AND a.hn = ?
+  GROUP BY a.hn, a.clinic, a.nextdate) t`;
+export const STATUS_SQL = (oneHn = false, noCancel = true) =>
+  oneHn ? (noCancel ? ST_ONE : ST_ONE_NOSTATUS) : (noCancel ? ST_ALL : ST_ALL_NOSTATUS);
+
+/** v_before / v_after → v_on / v_early / v_late ตามเกณฑ์วัน (กติกาเดียวกับ matchVisits) */
+export function toStatusRow(r: Record<string, unknown>, grace: number): ApptRow {
+  const a = toAppt(r);
+  const d = (v: unknown) => (v === null || v === undefined || v === '' ? null : String(v).slice(0, 10));
+  const before = d(r.v_before), after = d(r.v_after);
+  const lo = addDays(a.nextdate, -grace), hi = addDays(a.nextdate, grace);
+  if (before && before >= lo) a.v_on = before;
+  else if (after && after <= hi) a.v_on = after;
+  if (before && before < lo) a.v_early = before;
+  if (after && after > hi) a.v_late = after;
+  return a;
+}
+
+/** ช่วงวันนัดแบ่งเป็นรายเดือน — คำสั่งเล็กหลายคำสั่งส่งพร้อมกัน (ฐานคำนวณเฉพาะนัดของช่วงนั้น ไม่ต้องทำซ้ำทุกหน้า) */
+export function monthRanges(start: string, end: string): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  let s = start;
+  while (s <= end && out.length < 240) {
+    const [y, m] = s.split('-').map(Number);
+    const ny = m === 12 ? y + 1 : y, nm = m === 12 ? 1 : m + 1;
+    const nextFirst = `${ny}-${String(nm).padStart(2, '0')}-01`;
+    const e = addDays(nextFirst, -1) < end ? addDays(nextFirst, -1) : end;
+    out.push([s, e]);
+    s = nextFirst;
+  }
+  return out;
+}
+
+/** นัดพร้อมสถานะการมา (ตัดนัดยกเลิกถ้าฐานมีคอลัมน์ oapp_status_id) */
+export async function fetchApptStatus(src: HosSrc, clinics: string[], start: string, end: string, today: string, grace: number, hn?: string): Promise<ApptRow[]> {
+  const hc = sc().hospcode;
+  const ranges = hn ? [[start, end] as [string, string]] : monthRanges(start, end);
+  const run = async (noCancel: boolean) => (await Promise.all(ranges.map(([s, e]) =>
+    src.qAll(STATUS_SQL(!!hn, noCancel), hn ? [today, clinics, s, e, hn] : [today, clinics, s, e], 't.hn, t.clinic, t.nextdate'))))
+    .flat().map(r => toStatusRow(r, grace));
+  if (!noStatusCol.has(hc)) {
+    try { return await run(true); }
+    catch (e) {
+      if (!/oapp_status_id/i.test(e instanceof Error ? e.message : String(e))) throw e;
+      noStatusCol.add(hc);
+      console.warn(`[oapp] ${hc || 'โรงพยาบาลนี้'}: ไม่มีคอลัมน์ oapp_status_id — นับนัดโดยไม่ตัดนัดยกเลิก`);
+    }
+  }
+  return run(false);
+}
+
 /** SQL การมาคลินิก — พารามิเตอร์: [from, to, clinics[], hn?] */
 const VISIT_ALL = `SELECT DISTINCT o.hn, cv.clinic, o.vstdate
 FROM ovst o JOIN clinic_visit cv ON cv.vn = o.vn

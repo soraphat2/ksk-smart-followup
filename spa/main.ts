@@ -65,6 +65,7 @@ async function show(view: string, locals: Record<string, unknown>) {
   adopt(doc.body, document.body);
   window.scrollTo(0, 0);
   showLogWarn();
+  showRo();
   for (const old of scripts) {          // สคริปต์ที่ใส่ด้วย DOM ไม่ทำงานเอง → สร้างใหม่ทีละตัว (รอให้โหลดเสร็จตามลำดับเดิม)
     if (seq !== renderSeq) return;      // ผู้ใช้เปลี่ยนหน้าอีกแล้ว
     const src = old.getAttribute('src') || '';
@@ -79,6 +80,29 @@ async function show(view: string, locals: Record<string, unknown>) {
       old.replaceWith(s);
     });
   }
+}
+/** ป้ายสถานะ marketplace token (กลางขอบบน ทุกหน้า) — คลิกเพื่อดูรายละเอียด (ไม่มีค่า token) */
+const badge = { short: '', detail: '', tone: 'warn' as 'warn' | 'ok', open: false };
+function setBadge(tone: 'warn' | 'ok', short: string, detail: string) {
+  Object.assign(badge, { tone, short, detail });
+  document.getElementById('roBadge')?.remove();
+  showRo();
+}
+function showRo() {
+  if (!badge.short) return;
+  let el = document.getElementById('roBadge') as HTMLButtonElement | null;
+  if (!el) {
+    el = document.createElement('button');
+    el.id = 'roBadge'; el.type = 'button';
+    el.addEventListener('click', () => { badge.open = !badge.open; el!.textContent = badge.open ? badge.detail : badge.short; });
+    document.body.appendChild(el);
+  }
+  const ok = badge.tone === 'ok';
+  el.style.cssText = `position:fixed;left:50%;top:6px;transform:translateX(-50%);z-index:2600;border:0;border-radius:${badge.open ? '12px' : '999px'};padding:4px 12px;`
+    + `background:${ok ? '#e3f6ea' : '#fff4d6'};color:${ok ? '#14603a' : '#7a4b00'};font:500 13px Prompt,system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.15);`
+    + 'cursor:pointer;max-width:min(900px,calc(100vw - 24px));text-align:left;white-space:normal';
+  el.title = badge.detail;
+  el.textContent = badge.open ? badge.detail : badge.short;
 }
 /** แถบเตือน log การเข้าถึง (PDPA) บันทึกไม่สำเร็จ */
 const logWarn = { msg: '', dismissed: false, label: 'PDPA log' };
@@ -117,9 +141,12 @@ function busy(on: boolean) {
 const notice = (title: string, message: string, extra: Record<string, unknown> = {}) =>
   show('notice', { title, message, settingsLink: false, logoutForm: false, SITE: sc().SITE, ...extra });
 
+/** ข้อมูลตรวจสอบการเปิดจาก HOSxP (เฉพาะ "ชื่อ" พารามิเตอร์ ไม่มีค่า) — แสดงบนจอ เพราะหน้าต่างใน HOSxP อาจเปิด F12 ไม่ได้ */
+let launchInfo = '';
 function needLaunch(msg = '') {
   return notice('เปิดระบบจาก HOSxP',
-    (msg ? msg + ' — ' : '') + 'กรุณาเปิด KSK Smart Follow-up จากเมนู Add-on ใน HOSxP (ระบบจะได้รับ bms-session-id อัตโนมัติ)');
+    (msg ? msg + ' — ' : '') + 'กรุณาเปิด KSK Smart Follow-up จากเมนู Add-on ใน HOSxP (ระบบจะได้รับ bms-session-id อัตโนมัติ)'
+    + (launchInfo ? ' · ข้อมูลตรวจสอบ: ' + launchInfo : ''));
 }
 
 /* ---------- session ของ HOSxP: เก็บใน sessionStorage (เฉพาะแท็บนี้ หายเมื่อปิดแท็บ) ---------- */
@@ -155,7 +182,8 @@ function readLaunch(): Launch {
   const hq = new URLSearchParams(location.hash.replace(/^#\??/, ''));
   const all = [...qs, ...hq];
   const get = (keys: string[]) => { for (const [k, v] of all) if (keys.includes(k) && v) return v; return null; };
-  const sid = get(SID_KEYS);
+  // ชื่อมาตรฐานก่อน ถ้าไม่มีลองชื่ออื่นที่มีคำว่า session และค่ามีรูปแบบ session id
+  const sid = get(SID_KEYS) ?? all.find(([k, v]) => /session/i.test(k) && /^[A-Za-z0-9._~-]{6,200}$/.test(v) && !/^(hxp|mkt)_/.test(v))?.[1] ?? null;
   const toks = all.filter(([k, v]) => TOKEN_KEYS.includes(k) || /^(hxp|mkt)_/.test(v)).map(([, v]) => v);
   const keep = new URLSearchParams();
   for (const [k, v] of qs) if (!DROP_KEYS.has(k) && !/^(hxp|mkt)_/.test(v)) keep.append(k, v);   // ตัวกรองปกติ (ถ้ามี) ย้ายไปไว้ใน state
@@ -178,12 +206,20 @@ function mktSetup(l: Launch, sid: string) {
       const g = await exchangeMkt(m.hxp, m.sid, (globalThis as any).__ENV__.BMS_MKT_TOKEN_URL || undefined);
       m.tok = g.token; m.exp = g.expiresAt;
       const rw = g.tables.filter(t => /write/i.test(t.accessType)).map(t => t.tableName);
-      console.info('[ksk] ได้ marketplace token แล้ว · หมดอายุ', g.expiresAt ? new Date(g.expiresAt).toLocaleTimeString('th-TH') : '-',
-        '· ตารางที่เขียนได้:', rw.join(', ') || '(ไม่มี)');
+      const exp = g.expiresAt ? new Date(g.expiresAt).toLocaleTimeString('th-TH') : '-';
+      console.info('[ksk] ได้ marketplace token แล้ว · หมดอายุ', exp, '· ตารางที่เขียนได้:', rw.join(', ') || '(ไม่มี)');
+      const need = ['missed_appt_followup', 'access_log'].map(x => tablePrefix() + x);
+      const miss = need.filter(t => !rw.some(r => r.toLowerCase() === t));
+      const grants = g.tables.length ? g.tables.map(t => `${t.tableName}=${t.accessType}`).join(', ') : '(token ไม่ได้ระบุ grantedTables)';
+      const detail = `🔑 marketplace token (mkt_) หมดอายุ ${exp} · สิทธิ์ที่ได้รับ: ${grants} · ${launchInfo}`;
+      if (miss.length && g.tables.length) setBadge('warn', `🔑 ได้ token แล้ว แต่ไม่มีสิทธิ์เขียน ${miss.join(', ')} — คลิกดูสิทธิ์`, detail);
+      else setBadge('ok', `🔑 เชื่อม Marketplace แล้ว · เขียนได้ ${rw.length} ตาราง — คลิกดูสิทธิ์`, detail);
       return m.tok;
     } catch (e) {
       console.warn('[ksk]', e instanceof Error ? e.message : e);
-      warn('Marketplace', (e instanceof Error ? e.message : String(e)) + ' — ระบบอ่านข้อมูลได้ แต่ยังบันทึกไม่ได้');
+      const em = (e instanceof Error ? e.message : String(e));
+      warn('Marketplace', em + ' — ระบบอ่านข้อมูลได้ แต่ยังบันทึกไม่ได้');
+      setBadge('warn', '🔒 ขอ marketplace token ไม่สำเร็จ — คลิกดูสาเหตุ', '🔒 ' + em + ' · ' + launchInfo);
       return m.tok || undefined;
     } finally { m.pending = null; }
   })();
@@ -193,6 +229,8 @@ function mktSetup(l: Launch, sid: string) {
     if (m.hxp) return refresh();
     return m.tok || undefined;   // ได้ mkt_ มาตรงจาก HOSxP (ขอใหม่เองไม่ได้)
   });
+  if (m.tok) setBadge('ok', '🔑 ได้ marketplace token (mkt_) จาก HOSxP — คลิกดูรายละเอียด', '🔑 ได้ mkt_ จาก HOSxP โดยตรง (ไม่ทราบรายการสิทธิ์) · ' + launchInfo);
+  if (m.hxp) void refresh();   // แลกทันทีตอนเปิด → แสดงสิทธิ์ที่ได้รับบนจอ
 }
 
 const T0 = performance.now();
@@ -203,6 +241,8 @@ async function main() {
   // 1) อ่านพารามิเตอร์ที่ HOSxP แนบมาตอนเปิด แล้ว "ล้าง URL ทันที" ก่อนทำอย่างอื่น
   //    (bms-session-id, token ของ Marketplace, vn/hn และตัวกรอง → ไม่ค้างใน URL / ประวัติเบราว์เซอร์ / log ของ proxy)
   const launch = readLaunch();
+  launchInfo = `พารามิเตอร์ที่ได้รับ: ${launch.names.join(', ') || '(ไม่มี)'} · session: ${launch.sid ? 'มี' : 'ไม่มี'}`
+    + ` · marketplace token: ${launch.mkt ? 'มี (mkt_)' : launch.hxp ? 'มี (hxp_)' : 'ไม่มี'} · v${V}`;
   const st0 = history.state && typeof history.state.q === 'string' ? history.state.q as string : null;   // F5: ตัวกรองเดิมของแท็บนี้
   history.replaceState({ q: st0 ?? launch.q }, '', base);
   console.info('[ksk] พารามิเตอร์ที่ได้จาก HOSxP:', launch.names.join(', ') || '(ไม่มี)',
@@ -269,6 +309,9 @@ async function main() {
     (window as any).KSK_QS = () => curQ;
     // บันทึก log การเข้าถึงไม่สำเร็จ → แจ้งผู้ใช้บนหน้าจอ (ไม่เงียบ) — แสดงต่อทุกหน้าจนกว่าผู้ใช้จะปิด
     onLogFail(msg => warn('PDPA log', msg));
+    if (!launch.mkt && !launch.hxp && !badge.short)
+      setBadge('warn', '🔒 อ่านอย่างเดียว (ข้อมูลถูกปิดบัง) — คลิกดูสาเหตุ',
+        '🔒 ยังไม่ได้รับ marketplace token จาก HOSxP — ข้อมูลอ่อนไหว (ชื่อ ที่อยู่ เบอร์โทร) ถูกปิดบังโดยระบบ BMS และบันทึกข้อมูลไม่ได้ · ' + launchInfo);
     (window as any).KSK_RELOAD = () => void route(href(curQ), false);
     (window as any).KSK_LOGIN_URL = href('?page=login');
     addEventListener('popstate', e => void route(href((e.state?.q as string) ?? ''), false));

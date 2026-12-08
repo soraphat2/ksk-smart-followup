@@ -76,7 +76,11 @@ npm run check-bms
 - `value_type` ที่ใช้: `string`, `integer`, `float`, `date`, `datetime`
 - **การปิดบังข้อมูล:** ถ้าไม่มี marketplace token (โหมด dev / เปิดเอง) ข้อมูลอ่อนไหวในผลของ `/api/sql` จะถูกปิดบังอัตโนมัติ — ชื่อ เบอร์โทร ที่อยู่ อาจแสดงเป็นค่าที่ถูกปิดบัง
 - **ใช้งานจริง:** ต้องลงทะเบียนเป็น addon ใน Marketplace ผ่าน Developer Portal (Endpoint URL = URL ของระบบนี้) แล้วให้โรงพยาบาลเปิดใช้ — HOSxP จะเปิดระบบพร้อม `bms-session-id` ให้เอง
-- พารามิเตอร์ที่ HOSxP แนบมาตอนเปิด (`marketplace_token`, `hxp_token`, `vn`, `hn`) ระบบตัดออกจาก URL ทันทีและไม่นำไปใช้เป็น credential
+- พารามิเตอร์ที่ HOSxP แนบมาตอนเปิด (`bms-session-id`, `marketplace_token`, `hxp_token`, `vn`, `hn`) ระบบอ่านแล้ว**ล้างออกจาก URL ทันที** ก่อนทำงานอื่น ตัวกรองของรายงานก็ไม่อยู่ใน URL (เก็บใน `history.state` ของแท็บ)
+- **marketplace token (โหมด SPA)** เก็บในหน่วยความจำเท่านั้น ไม่เก็บใน storage ไม่เขียนลง log และไม่ใช้เป็น Bearer — Bearer เป็น `bms_session_code` เสมอ
+  - ได้ `mkt_` มาตรง → ใช้เลย · ได้ `hxp_` (API key ของ Add-on) → แลกเป็น `mkt_` ที่ `POST https://hosxp-marketplace.bmscloud.in.th/api/v1/addon/token` (`{ bmsSessionId }`) อายุ ~15 นาที ขอใหม่อัตโนมัติก่อนหมดอายุ หรือเมื่อได้ 403
+  - `/api/sql`: ฟิลด์ `"marketplace-token"` ใน JSON body · `/api/rest` POST/PUT: ฟิลด์ `"marketplace-token"` ใน body · DELETE: `?marketplace-token=`
+  - รีเฟรชหน้า (F5) แล้ว token หายจากหน่วยความจำ → อ่านได้อย่างเดียวจนกว่าจะเปิดใหม่จากเมนู Add-on
 - หน้าหลักดึงนัดและการมาคลินิกของทั้งปีงบประมาณ (+1 ปีย้อนหลัง) ผ่าน tunnel ถ้าใช้เวลาเกิน 60 วินาที ให้เลือกช่วงวันที่สั้นลง
 - ตอนเข้าระบบด้วยบัญชีสำรองในโหมดนี้ ถ้าไม่ได้ตั้ง MySQL สำรองไว้ ระบบจะเข้าได้แต่อ่านข้อมูลผู้ป่วยไม่ได้ (ต้องเปิดจาก HOSxP)
 - แอปบนคลัสเตอร์ cloud (`*.kube.bmscloud.in.th`) ต่อฐาน HOSxP ในเครือข่ายโรงพยาบาลโดยตรงไม่ได้ ต้องอ่านผ่าน BMS API เท่านั้น

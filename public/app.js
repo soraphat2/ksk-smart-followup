@@ -270,7 +270,7 @@ document.querySelector('#tbl tbody').addEventListener('click', async e => {
   ptModal.show();
   try {
     curRow = row;
-    const qs = new URLSearchParams(location.search);   // ส่งตัวกรองปัจจุบัน (ช่วงวันที่/เกณฑ์วัน) ไปด้วย
+    const qs = new URLSearchParams(window.KSK_QS ? window.KSK_QS() : location.search);   // ส่งตัวกรองปัจจุบัน (ช่วงวันที่/เกณฑ์วัน) ไปด้วย
     const form = new URLSearchParams();
     for (const k of ['grace', 'd1', 'd2']) if (qs.has(k)) form.set(k, qs.get(k));
     form.set('hn', row.hn); form.set('fy', FU.fy); form.set('ht', BOOT.htAbbr && row.clinic === BOOT.htAbbr ? '1' : '0');

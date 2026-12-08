@@ -26,7 +26,6 @@ export interface BmsSession {
   dialect: Dialect;       // ตรวจจริงด้วย SELECT VERSION()
   version: string;
   exp: number;            // epoch ms ที่ session หมดอายุ
-  mpToken?: string;       // marketplace-token ของ Add-on (โหมด SPA ได้จาก URL ที่ HOSxP เปิด) — ใช้กับ /api/rest ถ้า session token ไม่ผ่าน
 }
 
 /** session ของ HOSxP หมดอายุ / token ใช้ไม่ได้ → ต้องเปิดระบบใหม่จาก HOSxP */
@@ -168,15 +167,64 @@ function normRow(r: Record<string, unknown>) {
 /** ตารางที่ /api/sql ไม่อนุญาต (คู่มือ BMS: Data types and error codes) */
 export const BMS_BLACKLIST = ['opduser', 'opdconfig', 'sys_var', 'user_var', 'user_jwt'];
 
+/* ---------- marketplace token (mkt_) ----------
+ * ตามคู่มือ BMS Session API (chapters/marketplace, endpoints, rest-crud):
+ *  - Authorization: Bearer = bms_session_code เสมอ (ไม่ใช้ marketplace token เป็น Bearer)
+ *  - /api/sql   → ฟิลด์ "marketplace-token" ใน JSON body
+ *  - /api/rest  → POST/PUT: ฟิลด์ "marketplace-token" ใน JSON body · GET/DELETE: ?marketplace-token=
+ *  - ไม่มี token = อ่านอย่างเดียว (และข้อมูลอ่อนไหวถูกปิดบัง)
+ * token อยู่ในหน่วยความจำเท่านั้น (ไม่เก็บใน storage/URL/log) — โหมด SPA ตั้ง provider ใน spa/main.ts
+ */
+export type MktProvider = (force?: boolean) => Promise<string | undefined>;
+let mktProvider: MktProvider | null = null;
+export const setMktProvider = (p: MktProvider | null) => { mktProvider = p; };
+async function mkt(force = false): Promise<string | undefined> {
+  if (!mktProvider) return undefined;
+  try { return (await mktProvider(force)) || undefined; } catch { return undefined; }
+}
+export const hasMktProvider = () => mktProvider !== null;
+
+/** แลก API key ของ Add-on (hxp_) + bms-session-id เป็น access token (mkt_) อายุ ~15 นาที */
+export const MKT_TOKEN_URL = 'https://hosxp-marketplace.bmscloud.in.th/api/v1/addon/token';
+export interface MktGrant { token: string; expiresAt: number; tables: Array<{ tableName: string; accessType: string }> }
+export async function exchangeMkt(hxp: string, bmsSessionId: string, url = MKT_TOKEN_URL, timeoutMs = 20000): Promise<MktGrant> {
+  const { status, body } = await getJson(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${hxp}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ bmsSessionId }),
+  }, timeoutMs);
+  const d = body && typeof body === 'object' ? (body.data && typeof body.data === 'object' ? body.data : body) : null;
+  const token = d && typeof d.token === 'string' ? d.token : '';
+  if (status < 200 || status >= 300 || !token) {
+    const m = String((body && (body.message ?? body.Message ?? body.error)) ?? '').slice(0, 200);
+    throw new BmsError(`ขอ marketplace token ไม่สำเร็จ (HTTP ${status})${m ? ': ' + m : ''}`, status);
+  }
+  const exp = Date.parse(String(d.expiresAt ?? ''));
+  return {
+    token,
+    expiresAt: Number.isFinite(exp) ? exp : 0,
+    tables: Array.isArray(d.grantedTables) ? d.grantedTables : [],
+  };
+}
+
+const isForbidden = (status: number, r: any) => status === 403 || Number(r?.MessageCode) === 403;
+
 export async function bmsSql(s: Pick<BmsSession, 'url' | 'token'>, sql: string, params: Record<string, BmsParam> = {},
   conf: Pick<BmsConf, 'app' | 'timeoutMs'> = bmsCfg, raw = false): Promise<Record<string, unknown>[]> {
-  const body: Record<string, unknown> = { sql, app: conf.app };
-  if (Object.keys(params).length) body.params = params;
-  const { status, body: r } = await getJson(s.url + '/api/sql', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${s.token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify(body),
-  }, conf.timeoutMs);
+  const call = async (force: boolean) => {
+    const body: Record<string, unknown> = { sql, app: conf.app };
+    if (Object.keys(params).length) body.params = params;
+    const t = await mkt(force);
+    if (t) body['marketplace-token'] = t;
+    const res = await getJson(s.url + '/api/sql', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${s.token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    }, conf.timeoutMs);
+    return { ...res, t };
+  };
+  let { status, body: r, t } = await call(false);
+  if (t && isForbidden(status, r)) ({ status, body: r } = await call(true));   // token หมดอายุ → ขอใหม่ 1 ครั้ง
   if (status === 501 || status === 401) throw new BmsExpired('session ของ HOSxP หมดอายุหรือใช้ไม่ได้ — กรุณาเปิดระบบใหม่จาก HOSxP');
   if (!r || typeof r !== 'object') throw new BmsError(`BMS API ตอบกลับไม่ถูกต้อง (HTTP ${status})`, status);
   const mc = Number(r.MessageCode);
@@ -191,32 +239,37 @@ export async function bmsSql(s: Pick<BmsSession, 'url' | 'token'>, sql: string, 
 
 /**
  * เขียนข้อมูลผ่าน BMS API: /api/sql อ่านได้อย่างเดียว การเขียนต้องใช้ /api/rest/{table}
- *  POST /api/rest/{table}            เพิ่มแถว (body = { คอลัมน์: ค่า })
- *  PUT  /api/rest/{table}/{pk}       แก้แถว
- *  DELETE /api/rest/{table}/{pk}     ลบแถว
- * เขียนได้เฉพาะตารางที่ Add-on ได้สิทธิ์ READWRITE ใน HOSxP Marketplace
+ *  POST /api/rest/{table}            เพิ่มแถว (body = { คอลัมน์: ค่า, "marketplace-token": mkt_ })
+ *  PUT  /api/rest/{table}/{pk}       แก้แถว  (body เหมือน POST)
+ *  DELETE /api/rest/{table}/{pk}?marketplace-token=mkt_   ลบแถว
+ * Bearer = bms_session_code · เขียนได้เฉพาะตารางที่ Add-on ได้สิทธิ์ READWRITE ใน HOSxP Marketplace
  */
-export async function bmsRest(s: Pick<BmsSession, 'url' | 'token' | 'mpToken'>, method: 'POST' | 'PUT' | 'DELETE', table: string,
+export async function bmsRest(s: Pick<BmsSession, 'url' | 'token'>, method: 'POST' | 'PUT' | 'DELETE', table: string,
   pk: string | number | null, row: Record<string, unknown> | null, conf: Pick<BmsConf, 'app' | 'timeoutMs'> = bmsCfg): Promise<unknown> {
   if (!/^[A-Za-z0-9_]{1,64}$/.test(table)) throw new BmsError('ชื่อตารางไม่ถูกต้อง: ' + table, 400);
-  const url = `${s.url}/api/rest/${table}${pk === null ? '' : '/' + encodeURIComponent(String(pk))}`;
-  const call = (token: string) => getJson(url, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(row ? { 'Content-Type': 'application/json' } : {}) },
-    body: row ? JSON.stringify(row) : undefined,
-  }, conf.timeoutMs);
-  let { status, body: r } = await call(s.token);
-  // ถูกปฏิเสธด้วย session token → ลอง marketplace-token ของ Add-on (ถ้า HOSxP ส่งมา)
-  const needMp = (st: number, body: any) => st === 401 || st === 403 || st === 501 || /marketplace/i.test(String(body?.Message ?? body?.message ?? body?.error ?? ''));
-  if (needMp(status, r) && s.mpToken && s.mpToken !== s.token) ({ status, body: r } = await call(s.mpToken));
+  const path = `${s.url}/api/rest/${table}${pk === null ? '' : '/' + encodeURIComponent(String(pk))}`;
+  const call = async (force: boolean) => {
+    const t = await mkt(force);
+    const inBody = method !== 'DELETE';
+    const url = !inBody && t ? `${path}?marketplace-token=${encodeURIComponent(t)}` : path;
+    const payload = inBody ? { ...(row ?? {}), ...(t ? { 'marketplace-token': t } : {}) } : null;
+    const res = await getJson(url, {
+      method,
+      headers: { Authorization: `Bearer ${s.token}`, Accept: 'application/json', ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+      body: payload ? JSON.stringify(payload) : undefined,
+    }, conf.timeoutMs);
+    return { ...res, t };
+  };
+  let { status, body: r, t } = await call(false);
+  if (t && isForbidden(status, r)) ({ status, body: r, t } = await call(true));   // token หมดอายุ → ขอใหม่ 1 ครั้ง
   const mc = r && typeof r === 'object' && 'MessageCode' in r ? Number(r.MessageCode) : status;
   const msg = String((r && (r.Message ?? r.message ?? r.error)) ?? '').slice(0, 300);
-  if (status === 401 || (status === 501 && /session|token|expire|unauthori/i.test(msg))) throw new BmsExpired('session ของ HOSxP หมดอายุหรือใช้ไม่ได้ — กรุณาเปิดระบบใหม่จาก HOSxP');
+  if (status === 401 || (status === 501 && /session|expire/i.test(msg) && !/marketplace/i.test(msg))) throw new BmsExpired('session ของ HOSxP หมดอายุหรือใช้ไม่ได้ — กรุณาเปิดระบบใหม่จาก HOSxP');
   if (status < 200 || status >= 300 || (mc !== 200 && mc !== 201 && mc !== 204 && mc !== status)) {
-    const why = /marketplace token/i.test(msg)
-      ? (s.mpToken ? ' — ตรวจว่า Add-on เปิดใช้งานแล้ว และได้สิทธิ์ READWRITE ตาราง ' + table
-        : ' — ต้องเปิดระบบจากเมนู Add-on ใน HOSxP (Add-on ที่เปิดใช้งานแล้ว) เพื่อให้ได้ marketplace token สำหรับการบันทึก')
-      : status === 403 || mc === 403 ? ' — ตรวจว่า Add-on ได้สิทธิ์ READWRITE ตาราง ' + table + ' ใน Marketplace แล้ว' : '';
+    const why = !t
+      ? ' — ยังไม่ได้รับ marketplace token: ต้องเปิดระบบจากเมนู Add-on ใน HOSxP (Add-on ที่เปิดใช้งานแล้ว) จึงจะบันทึกได้'
+      : status === 403 || mc === 403 || /author|permission|marketplace/i.test(msg)
+        ? ' — ตรวจว่า Add-on เปิดใช้งานแล้ว และได้สิทธิ์ READWRITE ตาราง ' + table + ' ใน Marketplace' : '';
     throw new BmsError(`บันทึกข้อมูลผ่าน BMS API ไม่สำเร็จ (${method} ${table}${pk === null ? '' : '/' + pk}): ${msg || 'HTTP ' + status}${why}`, mc || status);
   }
   return r;

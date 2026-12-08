@@ -10,6 +10,7 @@ const pick = (k: string, d = '') => (V['VITE_' + k] ?? d);
   BMS_HOSPITAL_CODE: pick('BMS_HOSPITAL_CODE', '*'),
   BMS_PASTE_URL: pick('BMS_PASTE_URL'),            // ว่าง = ค่าเริ่มต้น (hosxp.net)
   BMS_URL_SUFFIXES: pick('BMS_URL_SUFFIXES'),
+  BMS_MKT_TOKEN_URL: pick('BMS_MKT_TOKEN_URL'),     // ว่าง = https://hosxp-marketplace.bmscloud.in.th/api/v1/addon/token
   BMS_APP: pick('BMS_APP'),
   BMS_PAGE_SIZE: pick('BMS_PAGE_SIZE'),
   BMS_ALLOW_POSITIONS: V.VITE_BMS_ALLOW_POSITIONS,

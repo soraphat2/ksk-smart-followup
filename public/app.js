@@ -50,6 +50,7 @@ const totalsPlugin = { id: 'totals', afterDatasetsDraw(chart) {
   });
   ctx.restore();
 } };
+Chart.getChart?.($('trend'))?.destroy();
 new Chart($('trend'), {
   type: 'bar',
   data: { labels: BOOT.chart.labels, datasets: BOOT.chart.datasets },
@@ -58,6 +59,7 @@ new Chart($('trend'), {
     scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true } } },
   plugins: [totalsPlugin]
 });
+Chart.getChart?.($('donut'))?.destroy();
 new Chart($('donut'), {
   type: 'doughnut',
   data: {

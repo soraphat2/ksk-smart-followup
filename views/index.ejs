@@ -19,7 +19,7 @@
     <div class="logo"><% if (hasLogo) { %><img src="static/logo.png" alt="logo"><% } else { %><i class="bi bi-hospital"></i><% } %></div>
     <div class="flex-grow-1">
       <h1>ระบบติดตามผู้ป่วยขาดนัด <%= SITE.appName %></h1>
-      <div class="sub"><%= SITE.hospital.name %> &nbsp;·&nbsp; <%= P.useRange ? 'ช่วงวันที่กำหนดเอง' : 'ปีงบประมาณ ' + fy %> (<%= thDate(start) %> – <%= thDate(end) %>)</div>
+      <div class="sub"><%= SITE.hospital.name %> &nbsp;·&nbsp; <%= P.todayMode ? 'นัดวันนี้ ' + thDate(start) + ' — ยังไม่มารับบริการ ณ เวลา ' + nowTime + ' น.' : (P.useRange ? 'ช่วงวันที่กำหนดเอง' : 'ปีงบประมาณ ' + fy) + ' (' + thDate(start) + ' – ' + thDate(end) + ')' %></div>
     </div>
     <div class="deco d-none d-lg-flex align-items-center">
       <i class="bi bi-activity"></i><i class="bi bi-droplet-half"></i><i class="bi bi-heart-pulse-fill"></i>
@@ -44,6 +44,16 @@
     <div>ระบบตั้งค่าคลินิก / รหัส LAB / ยาความดัน ของโรงพยาบาลนี้ <b>อัตโนมัติจากชื่อใน HOSxP</b> —
       <% if (isAdmin) { %>กรุณาตรวจสอบและบันทึกที่ <a href="settings" class="alert-link">หน้าตั้งค่าโรงพยาบาล</a>
       <% } else { %>ผู้ดูแลระบบของโรงพยาบาลควรตรวจสอบที่ <a href="settings" class="alert-link">หน้าค่าตั้งโรงพยาบาล</a><% } %></div></div>
+  <% } %>
+
+  <% if (P.todayMode) { %>
+  <div class="alert alert-today d-flex flex-wrap align-items-center gap-2 py-2">
+    <i class="bi bi-alarm-fill fs-5"></i>
+    <div class="flex-grow-1"><b>นัดวันนี้ (<%= thDate(start) %>) ที่ยังไม่มารับบริการ</b> ณ เวลา <%= nowTime %> น. —
+      นับจากการมารับบริการในคลินิกเดียวกับนัด ตั้งแต่ <%= grace %> วันก่อนนัดถึงวันนี้ · ผู้ป่วยอาจยังมาได้ภายในวันนี้ กด "ตรวจสอบอีกครั้ง" เพื่ออัปเดต</div>
+    <a class="btn btn-sm btn-today" href="<%= todayHref %>"><i class="bi bi-arrow-clockwise"></i> ตรวจสอบอีกครั้ง</a>
+    <a class="btn btn-sm btn-outline-secondary" href="<%= exitTodayHref %>"><i class="bi bi-x-lg"></i> กลับไปดูทั้งปีงบประมาณ</a>
+  </div>
   <% } %>
 
   <!-- ===== ตัวกรอง ===== -->
@@ -129,6 +139,7 @@
         <datalist id="labCodes"><% labList.forEach(([c, n]) => { %><option value="<%= c %>"><%= n %></option><% }) %></datalist>
       </div>
       <div class="ms-auto d-flex gap-2">
+        <button class="btn btn-today" name="today" value="1" title="ผู้ป่วยที่มีนัดวันนี้ แต่ยังไม่มารับบริการ (ใช้คลินิก/เกณฑ์ที่เลือกอยู่)"><i class="bi bi-alarm-fill"></i> ตรวจสอบนัดวันนี้ที่ยังไม่มา</button>
         <button class="btn btn-run"><i class="bi bi-play-fill"></i> ประมวลผล</button>
         <a class="btn btn-csv" href="<%= csvHref %>"><i class="bi bi-download"></i> ส่งออก CSV</a>
       </div>
@@ -148,17 +159,17 @@
   <!-- ===== KPI แถวที่ 1 ===== -->
   <div class="row g-3 mb-3">
     <div class="col-6 col-lg-3"><div class="kcard k-blue">
-      <div class="lab"><i class="bi bi-people-fill"></i> นัดทั้งหมด</div>
+      <div class="lab"><i class="bi bi-people-fill"></i> <%= P.todayMode ? 'นัดวันนี้ทั้งหมด' : 'นัดทั้งหมด' %></div>
       <div class="num"><%= nf(tot.n_app) %><span class="unit">นัด</span></div>
       <div class="note">ผู้ป่วยที่มีนัด <%= nf(hnAllCount) %> ราย</div>
       <i class="bi bi-calendar3 ghost"></i></div></div>
     <div class="col-6 col-lg-3"><div class="kcard k-peach">
-      <div class="lab"><i class="bi bi-person-x-fill"></i> ขาดนัด</div>
+      <div class="lab"><i class="bi bi-person-x-fill"></i> <%= P.todayMode ? 'ยังไม่มาตามนัดวันนี้' : 'ขาดนัด' %></div>
       <div class="num"><%= nf(nMiss) %><span class="unit">นัด</span> <span style="font-size:.95rem;color:#dc2626">(<%= nf(missRate, 2) %>%)</span></div>
-      <div class="note"><%= P.modeText %> · % จากนัดที่ครบกำหนดแล้ว <%= nf(nDue) %> นัด</div>
+      <div class="note"><%= P.modeText %> · % จาก<%= P.todayMode ? 'นัดวันนี้' : 'นัดที่ครบกำหนดแล้ว' %> <%= nf(nDue) %> นัด</div>
       <i class="bi bi-exclamation-triangle ghost"></i></div></div>
     <div class="col-6 col-lg-3"><div class="kcard k-green">
-      <div class="lab"><i class="bi bi-people-fill"></i> ผู้ป่วยขาดนัดไม่ซ้ำ HN</div>
+      <div class="lab"><i class="bi bi-people-fill"></i> <%= P.todayMode ? 'ผู้ป่วยที่ต้องโทรตาม (ไม่ซ้ำ HN)' : 'ผู้ป่วยขาดนัดไม่ซ้ำ HN' %></div>
       <div class="num"><%= nf(nMissHn) %><span class="unit">ราย</span></div>
       <div class="note">(ขาดนัดมากกว่า 1 คลินิก <%= nf(nBoth) %> ราย)</div>
       <i class="bi bi-person-lines-fill ghost"></i></div></div>

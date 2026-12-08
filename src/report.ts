@@ -240,7 +240,9 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
     pc.hn.add(r.hn);
     const [stt] = apptStatus(r, grace, today);
     pc[stt as ApptStatus]++;
-    if (!isMiss(stt, wantEarly, wantLate, wantNo)) continue;
+    // โหมดนัดวันนี้: ยังไม่มีการมารับบริการในช่วงนัด (วันนัด − เกณฑ์วัน ถึงวันนี้) → ควรโทรตาม
+    const notYet = P.todayMode && r.nextdate === today && !r.v_on && !r.v_late;
+    if (P.todayMode ? !notYet : !isMiss(stt, wantEarly, wantLate, wantNo)) continue;
 
     const ym = r.nextdate.slice(0, 7);
     let mm = monthly.get(ym); if (!mm) { mm = new Map(); monthly.set(ym, mm); }
@@ -255,7 +257,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
     p.n_miss++;
     if (stt === 'early') p.n_early++;
     if (stt === 'late') p.n_late++;
-    if (stt === 'noshow') p.n_no++;
+    if (stt === 'noshow' || notYet) p.n_no++;
     if (r.nextdate < p.first) p.first = r.nextdate;
     if (r.nextdate > p.last) p.last = r.nextdate;
 
@@ -418,7 +420,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
       body += csvLine([clinicName.get(p.clinic) ?? p.clinic, p.hn, p.name, p.n_early, p.n_late, p.n_no, p.first, p.last,
         p.lv_cln, p.lv_any, p.fu, Math.round(Math.min(p.fu, FU_TARGET) / FU_TARGET * 100)]);
     }
-    return { kind: 'csv', filename: `missed_appt_FY${fy}.csv`, body, action: 'export_csv' };
+    return { kind: 'csv', filename: P.todayMode ? `appt_today_not_yet_${today}.csv` : `missed_appt_FY${fy}.csv`, body, action: 'export_csv' };
   }
 
   /* ---------- KPI ---------- */
@@ -428,11 +430,12 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
     for (const k of Object.keys(tot) as Array<keyof typeof tot>) tot[k] += pc[k];
     pc.hn.forEach(h => hnAll.add(h));
   }
-  const nMiss = (wantEarly ? tot.early : 0) + (wantLate ? tot.late : 0) + (wantNo ? tot.noshow : 0);
+  const nMiss = P.todayMode ? patients.reduce((a, p) => a + p.n_miss, 0)
+    : (wantEarly ? tot.early : 0) + (wantLate ? tot.late : 0) + (wantNo ? tot.noshow : 0);
   const nMissHn = hnMissClinics.size;
   const nBoth = [...hnMissClinics.values()].filter(s => s.size >= 2).length;
   // % ขาดนัด คิดจากนัดที่ครบกำหนดแล้ว (นัดที่ยังไม่ถึงวันนัด + เกณฑ์วัน ยังตัดสินไม่ได้ จึงไม่อยู่ในตัวหาร)
-  const nDue = tot.n_app - tot.pending;
+  const nDue = P.todayMode ? tot.n_app : tot.n_app - tot.pending;
   const missRate = nDue ? nMiss / nDue * 100 : 0;
   let fuDone = 0, fuPart = 0, fuNone = 0, fuSum = 0;
   for (const hn of hnMissClinics.keys()) {
@@ -470,7 +473,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   const tmTip = TM.map(([k, t]) => { const s = `${k} ${nf((t - prev) / 1000, 2)} วิ`; prev = t; return s; });
   tmTip.push(`อื่น ๆ ${nf((Date.now() - prev) / 1000, 2)} วิ`);
 
-  const baseQs = { fy, clinic: clinics, m: 1, early: +wantEarly, late: +wantLate, noshow: +wantNo, grace, d1: P.d1, d2: P.d2 };
+  const baseQs = { fy, clinic: clinics, m: 1, early: +wantEarly, late: +wantLate, noshow: +wantNo, grace, d1: P.d1, d2: P.d2, ...(P.todayMode ? { today: 1 } : {}) };
   const RISK_KEYS = new Set(['ri', 'rc', 'ro', 'ra', 'rb', 'rmode']);
   const clearRiskQs = Object.fromEntries(Object.entries(query).filter(([k]) => !RISK_KEYS.has(k)));
 
@@ -495,6 +498,9 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
     csvHref: '?' + buildQs({ ...baseQs, export: 'csv', ...riskQs }),
     fuCsvHref: '?' + buildQs({ ...baseQs, export: 'fucsv' }),
     clearRiskHref: '?' + buildQs(clearRiskQs),
+    todayHref: '?' + buildQs({ ...baseQs, d1: undefined, d2: undefined, today: 1, ...riskQs }),
+    exitTodayHref: '?' + buildQs({ ...baseQs, today: undefined, d1: undefined, d2: undefined, ...riskQs }),
+    nowTime: new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }).format(new Date()),
     tot, hnAllCount: hnAll.size, nMiss, missRate, nDue, nMissHn, nBoth, cancelFiltered: hasCancelFilter(),
     fuReady: fuSt.ready, FU_TARGET, fuPct, fuSum, fuDone, fuPart, fuNone, pctOf,
     legend: [['ตรงนัด', tot.ontime, '#1fa971'], ['มาก่อน', tot.early, '#3b82f6'], ['มาหลัง', tot.late, '#f59a3c'],

@@ -1,6 +1,6 @@
 /* อ่านและตรวจสอบพารามิเตอร์จาก URL (เทียบเท่าส่วน "พารามิเตอร์" ใน PHP เดิม) */
 import { sc } from './config';
-import { arr, dayDiff, str, toInt, validDate } from './util';
+import { arr, dayDiff, str, todayYmd, toInt, validDate } from './util';
 
 export interface Params {
   CURRENT_FY: number;
@@ -16,6 +16,8 @@ export interface Params {
   d1: string;
   d2: string;
   useRange: boolean;
+  /** ?today=1 — นัดวันนี้ที่ยังไม่มารับบริการ (ติดตามระหว่างวัน) */
+  todayMode: boolean;
 }
 
 /** เหมือน !empty() ของ PHP */
@@ -67,5 +69,14 @@ export function parseParams(qy: Record<string, unknown>): Params {
   } else {
     d1 = d2 = '';
   }
-  return { CURRENT_FY, fy, grace, wantEarly, wantLate, wantNo, modeText, clinSel, start, end, d1, d2, useRange };
+  const todayMode = notEmpty(qy.today);
+  let mt = modeText;
+  if (todayMode) {
+    const t = todayYmd();
+    start = end = t; d1 = d2 = '';
+    const y = +t.slice(0, 4), m = +t.slice(5, 7);
+    fy = y + 543 + (m >= 10 ? 1 : 0);
+    mt = 'นัดวันนี้ที่ยังไม่มารับบริการ';
+  }
+  return { CURRENT_FY, fy, grace, wantEarly, wantLate, wantNo, modeText: mt, clinSel, start, end, d1, d2, useRange: useRange && !todayMode, todayMode };
 }

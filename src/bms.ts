@@ -183,6 +183,12 @@ async function mkt(force = false): Promise<string | undefined> {
   try { return (await mktProvider(force)) || undefined; } catch { return undefined; }
 }
 export const hasMktProvider = () => mktProvider !== null;
+/**
+ * ทางสำรอง: HOSxP API บางรุ่นยังไม่รับ mkt_ (ตอบ "Marketplace token has no write access") แม้ Marketplace ออกสิทธิ์ READWRITE ให้แล้ว
+ * → ลองใหม่ 1 ครั้งด้วยค่า marketplace-token เดิมที่ HOSxP ส่งมา (แบบเดิมของโค้ดตัวอย่าง BMS) ถ้าผ่าน ใช้ค่านั้นต่อทั้ง session
+ */
+let mktFallback: { get: () => string | undefined; used: (ok: boolean) => void } | null = null;
+export const setMktFallback = (f: typeof mktFallback) => { mktFallback = f; };
 
 /** แลก API key ของ Add-on (hxp_) + bms-session-id เป็น access token (mkt_) อายุ ~15 นาที */
 export const MKT_TOKEN_URL = 'https://hosxp-marketplace.bmscloud.in.th/api/v1/addon/token';
@@ -261,9 +267,27 @@ export async function bmsRest(s: Pick<BmsSession, 'url' | 'token'>, method: 'POS
     return { ...res, t };
   };
   let { status, body: r, t } = await call(false);
-  if (t && isForbidden(status, r)) ({ status, body: r, t } = await call(true));   // token หมดอายุ → ขอใหม่ 1 ครั้ง
+  const msgOf = (x: any) => String((x && (x.Message ?? x.message ?? x.error)) ?? '').slice(0, 300);
+  const noWrite = (st: number, x: any) => /no write access/i.test(msgOf(x)) || (isForbidden(st, x) && /write/i.test(msgOf(x)));
+  if (t && isForbidden(status, r) && !noWrite(status, r)) ({ status, body: r, t } = await call(true));   // token หมดอายุ → ขอใหม่ 1 ครั้ง
+  const alt = mktFallback?.get();
+  if (t && alt && alt !== t && noWrite(status, r)) {
+    const res = await (async () => {
+      const inBody = method !== 'DELETE';
+      const url = !inBody ? `${path}?marketplace-token=${encodeURIComponent(alt)}` : path;
+      const payload = inBody ? { ...(row ?? {}), 'marketplace-token': alt } : null;
+      return getJson(url, {
+        method,
+        headers: { Authorization: `Bearer ${s.token}`, Accept: 'application/json', ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+        body: payload ? JSON.stringify(payload) : undefined,
+      }, conf.timeoutMs);
+    })();
+    const ok = res.status >= 200 && res.status < 300 && [200, 201, 204, res.status].includes(Number(res.body?.MessageCode ?? res.status));
+    mktFallback!.used(ok);
+    if (ok) ({ status, body: r } = res);
+  }
   const mc = r && typeof r === 'object' && 'MessageCode' in r ? Number(r.MessageCode) : status;
-  const msg = String((r && (r.Message ?? r.message ?? r.error)) ?? '').slice(0, 300);
+  const msg = msgOf(r);
   if (status === 401 || (status === 501 && /session|expire/i.test(msg) && !/marketplace/i.test(msg))) throw new BmsExpired('session ของ HOSxP หมดอายุหรือใช้ไม่ได้ — กรุณาเปิดระบบใหม่จาก HOSxP');
   if (status < 200 || status >= 300 || (mc !== 200 && mc !== 201 && mc !== 204 && mc !== status)) {
     const why = !t

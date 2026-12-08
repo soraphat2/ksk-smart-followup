@@ -14,7 +14,7 @@ import tablesTpl from '../views/tables.ejs?raw';
 import helpTpl from '../views/help.ejs?raw';
 import pkg from '../package.json';
 import { bmsCfg, loadConfig, sc, siteStore } from '../src/config';
-import { BmsError, BmsExpired, BmsSession, exchangeMkt, openSession, setMktProvider, validSessionId } from '../src/bms';
+import { BmsError, BmsExpired, BmsSession, exchangeMkt, openSession, setMktFallback, setMktProvider, validSessionId } from '../src/bms';
 import { checkHosxpTables, hosxpAdminSql, hosxpTableDdl, logAccess, onLogFail, useFuDb } from '../src/db';
 import { bmsSrc } from '../src/hossrc';
 import { ctxFor } from '../src/sites';
@@ -223,7 +223,26 @@ function mktSetup(l: Launch, sid: string) {
       return m.tok || undefined;
     } finally { m.pending = null; }
   })();
+  // ทางสำรอง (ดู setMktFallback ใน src/bms.ts) — ถ้าค่าเดิมใช้บันทึกได้ ส่งค่านั้นต่อทั้ง session (/api/sql และ /api/rest)
+  let useRaw = false, tried = false;
+  const raw = m.hxp;
+  if (raw) setMktFallback({
+    get: () => (tried && !useRaw ? undefined : raw),
+    used: ok => {
+      tried = true;
+      console.info('[ksk] ทางสำรอง: ส่ง marketplace-token ค่าเดิมจาก HOSxP →', ok ? 'บันทึกได้' : 'ยังบันทึกไม่ได้');
+      if (ok && !useRaw) {
+        useRaw = true;
+        setBadge('ok', '🔑 เชื่อม Marketplace แล้ว (ใช้ token จาก HOSxP โดยตรง) — คลิกดูรายละเอียด',
+          '🔑 HOSxP API รับ marketplace-token ค่าที่ HOSxP ส่งมาโดยตรง (mkt_ ที่แลกจาก Marketplace ถูกปฏิเสธว่า no write access) · ' + launchInfo);
+      } else if (!ok) {
+        setBadge('warn', '🔑 HOSxP API ปฏิเสธการบันทึกทั้ง mkt_ และ token เดิม — คลิกดูรายละเอียด',
+          '🔑 Marketplace ออก mkt_ ที่มีสิทธิ์ READWRITE แล้ว แต่ HOSxP API (bms_url) ตอบ "no write access" ทั้งกับ mkt_ และ token เดิมจาก HOSxP — ต้องให้ BMS ตรวจฝั่ง HOSxP API · ' + badge.detail.replace(/^🔑 /, ''));
+      }
+    },
+  });
   setMktProvider(async (force = false) => {
+    if (useRaw) return raw;
     const fresh = m.tok && (!m.exp || m.exp - Date.now() > 60_000);
     if (fresh && !force) return m.tok;
     if (m.hxp) return refresh();

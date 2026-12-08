@@ -22,6 +22,9 @@ body { font-family:'Prompt',sans-serif; background:var(--bg); color:var(--ink); 
 .btn-run:hover { background:#0f4c9a; color:#fff; }
 .btn-today { background:#f59e0b; color:#fff; border:0; border-radius:8px; padding:7px 16px; font-weight:500; }
 .btn-today:hover { background:#d97706; color:#fff; }
+.btn-came { background:#16a34a; color:#fff; border:0; border-radius:8px; padding:7px 16px; font-weight:500; }
+.btn-came:hover { background:#15803d; color:#fff; }
+.alert-came { background:#ecfdf3; border:1px solid #9be3b8; color:#14532d; border-radius:12px; }
 .alert-today { background:#fff7e6; border:1px solid #fcd38a; color:#7a4b00; border-radius:12px; }
 .btn-csv { background:#1fa971; color:#fff; border:0; border-radius:8px; padding:7px 22px; font-weight:500; }
 .btn-csv:hover { background:#168a5c; color:#fff; }

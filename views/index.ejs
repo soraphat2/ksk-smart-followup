@@ -19,7 +19,7 @@
     <div class="logo"><% if (hasLogo) { %><img src="static/logo.png" alt="logo"><% } else { %><i class="bi bi-hospital"></i><% } %></div>
     <div class="flex-grow-1">
       <h1>ระบบติดตามผู้ป่วยขาดนัด <%= SITE.appName %></h1>
-      <div class="sub"><%= SITE.hospital.name %> &nbsp;·&nbsp; <%= P.todayMode ? 'นัดวันนี้ ' + thDate(start) + ' — ยังไม่มารับบริการ ณ เวลา ' + nowTime + ' น.' : (P.useRange ? 'ช่วงวันที่กำหนดเอง' : 'ปีงบประมาณ ' + fy) + ' (' + thDate(start) + ' – ' + thDate(end) + ')' %></div>
+      <div class="sub"><%= SITE.hospital.name %> &nbsp;·&nbsp; <%= P.todayMode ? 'นัดวันนี้ ' + thDate(start) + ' — ' + (P.todayMode === 'came' ? 'มาตามนัดแล้ว' : 'ยังไม่มารับบริการ') + ' ณ เวลา ' + nowTime + ' น.' : (P.useRange ? 'ช่วงวันที่กำหนดเอง' : 'ปีงบประมาณ ' + fy) + ' (' + thDate(start) + ' – ' + thDate(end) + ')' %></div>
     </div>
     <div class="deco d-none d-lg-flex align-items-center">
       <i class="bi bi-activity"></i><i class="bi bi-droplet-half"></i><i class="bi bi-heart-pulse-fill"></i>
@@ -46,12 +46,13 @@
       <% } else { %>ผู้ดูแลระบบของโรงพยาบาลควรตรวจสอบที่ <a href="settings" class="alert-link">หน้าค่าตั้งโรงพยาบาล</a><% } %></div></div>
   <% } %>
 
-  <% if (P.todayMode) { %>
-  <div class="alert alert-today d-flex flex-wrap align-items-center gap-2 py-2">
-    <i class="bi bi-alarm-fill fs-5"></i>
-    <div class="flex-grow-1"><b>นัดวันนี้ (<%= thDate(start) %>) ที่ยังไม่มารับบริการ</b> ณ เวลา <%= nowTime %> น. —
-      นับจากการมารับบริการในคลินิกเดียวกับนัด ตั้งแต่ <%= grace %> วันก่อนนัดถึงวันนี้ · ผู้ป่วยอาจยังมาได้ภายในวันนี้ กด "ตรวจสอบอีกครั้ง" เพื่ออัปเดต</div>
-    <a class="btn btn-sm btn-today" href="<%= todayHref %>"><i class="bi bi-arrow-clockwise"></i> ตรวจสอบอีกครั้ง</a>
+  <% if (P.todayMode) { const isCame = P.todayMode === 'came'; %>
+  <div class="alert <%= isCame ? 'alert-came' : 'alert-today' %> d-flex flex-wrap align-items-center gap-2 py-2">
+    <i class="bi <%= isCame ? 'bi-person-check-fill' : 'bi-alarm-fill' %> fs-5"></i>
+    <div class="flex-grow-1"><b>นัดวันนี้ (<%= thDate(start) %>) <%= isCame ? 'ที่มาตามนัดแล้ว' : 'ที่ยังไม่มารับบริการ' %></b> ณ เวลา <%= nowTime %> น. —
+      นับจากการมารับบริการในคลินิกเดียวกับนัด ตั้งแต่ <%= grace %> วันก่อนนัดถึงวันนี้<%= isCame ? '' : ' · ผู้ป่วยอาจยังมาได้ภายในวันนี้ กด "ตรวจสอบอีกครั้ง" เพื่ออัปเดต' %></div>
+    <a class="btn btn-sm <%= isCame ? 'btn-came' : 'btn-today' %>" href="<%= todayHref %>"><i class="bi bi-arrow-clockwise"></i> ตรวจสอบอีกครั้ง</a>
+    <a class="btn btn-sm <%= isCame ? 'btn-today' : 'btn-came' %>" href="<%= todaySwapHref %>"><i class="bi <%= isCame ? 'bi-alarm-fill' : 'bi-person-check-fill' %>"></i> <%= isCame ? 'ดูคนที่ยังไม่มา' : 'ดูคนที่มาแล้ว' %></a>
     <a class="btn btn-sm btn-outline-secondary" href="<%= exitTodayHref %>"><i class="bi bi-x-lg"></i> กลับไปดูทั้งปีงบประมาณ</a>
   </div>
   <% } %>
@@ -139,6 +140,7 @@
         <datalist id="labCodes"><% labList.forEach(([c, n]) => { %><option value="<%= c %>"><%= n %></option><% }) %></datalist>
       </div>
       <div class="ms-auto d-flex gap-2">
+        <button class="btn btn-came" name="today" value="came" title="ผู้ป่วยที่มีนัดวันนี้ และมารับบริการแล้ว (ใช้คลินิก/เกณฑ์ที่เลือกอยู่)"><i class="bi bi-person-check-fill"></i> มาตามนัดวันนี้</button>
         <button class="btn btn-today" name="today" value="1" title="ผู้ป่วยที่มีนัดวันนี้ แต่ยังไม่มารับบริการ (ใช้คลินิก/เกณฑ์ที่เลือกอยู่)"><i class="bi bi-alarm-fill"></i> ตรวจสอบนัดวันนี้ที่ยังไม่มา</button>
         <button class="btn btn-run"><i class="bi bi-play-fill"></i> ประมวลผล</button>
         <a class="btn btn-csv" href="<%= csvHref %>"><i class="bi bi-download"></i> ส่งออก CSV</a>
@@ -164,12 +166,12 @@
       <div class="note">ผู้ป่วยที่มีนัด <%= nf(hnAllCount) %> ราย</div>
       <i class="bi bi-calendar3 ghost"></i></div></div>
     <div class="col-6 col-lg-3"><div class="kcard k-peach">
-      <div class="lab"><i class="bi bi-person-x-fill"></i> <%= P.todayMode ? 'ยังไม่มาตามนัดวันนี้' : 'ขาดนัด' %></div>
+      <div class="lab"><i class="bi bi-person-x-fill"></i> <%= P.todayMode === 'came' ? 'มาตามนัดวันนี้แล้ว' : P.todayMode ? 'ยังไม่มาตามนัดวันนี้' : 'ขาดนัด' %></div>
       <div class="num"><%= nf(nMiss) %><span class="unit">นัด</span> <span style="font-size:.95rem;color:#dc2626">(<%= nf(missRate, 2) %>%)</span></div>
       <div class="note"><%= P.modeText %> · % จาก<%= P.todayMode ? 'นัดวันนี้' : 'นัดที่ครบกำหนดแล้ว' %> <%= nf(nDue) %> นัด</div>
       <i class="bi bi-exclamation-triangle ghost"></i></div></div>
     <div class="col-6 col-lg-3"><div class="kcard k-green">
-      <div class="lab"><i class="bi bi-people-fill"></i> <%= P.todayMode ? 'ผู้ป่วยที่ต้องโทรตาม (ไม่ซ้ำ HN)' : 'ผู้ป่วยขาดนัดไม่ซ้ำ HN' %></div>
+      <div class="lab"><i class="bi bi-people-fill"></i> <%= P.todayMode === 'came' ? 'ผู้ป่วยที่มาแล้ว (ไม่ซ้ำ HN)' : P.todayMode ? 'ผู้ป่วยที่ต้องโทรตาม (ไม่ซ้ำ HN)' : 'ผู้ป่วยขาดนัดไม่ซ้ำ HN' %></div>
       <div class="num"><%= nf(nMissHn) %><span class="unit">ราย</span></div>
       <div class="note">(ขาดนัดมากกว่า 1 คลินิก <%= nf(nBoth) %> ราย)</div>
       <i class="bi bi-person-lines-fill ghost"></i></div></div>
@@ -265,7 +267,7 @@
   <!-- ===== รายชื่อผู้ป่วย ===== -->
   <div class="panel" style="height:auto">
     <div class="tbl-head">
-      <div class="t"><i class="bi bi-people-fill"></i> รายชื่อผู้ป่วยขาดนัด (จำนวน <%= nf(patientsCount) %> รายการ)</div>
+      <div class="t"><i class="bi bi-people-fill"></i> <%= P.todayMode === 'came' ? 'รายชื่อผู้ป่วยที่มาตามนัดวันนี้' : P.todayMode ? 'รายชื่อผู้ป่วยนัดวันนี้ที่ยังไม่มา' : 'รายชื่อผู้ป่วยขาดนัด' %> (จำนวน <%= nf(patientsCount) %> รายการ)</div>
       <div class="d-flex flex-wrap align-items-center gap-2">
         <span class="small">ตัวกรองการติดตาม :</span>
         <button type="button" class="pillf active" data-f="all">ทั้งหมด</button>
@@ -286,7 +288,7 @@
         <thead><tr>
           <th>#</th><th class="th-sort" data-sort="clinic">คลินิก</th><th class="th-sort" data-sort="hn">HN</th><th class="th-sort" data-sort="name">ชื่อ-สกุล</th>
           <th class="text-center th-sort" data-sort="early">มาก่อน</th><th class="text-center th-sort" data-sort="late">มาหลัง</th><th class="text-center th-sort" data-sort="noshow">ไม่มา</th><th class="th-sort" data-sort="fu" style="min-width:170px">การติดตาม</th>
-          <th class="th-sort" data-sort="first">นัดแรกที่ขาด</th><th class="th-sort" data-sort="last">นัดล่าสุดที่ขาด</th><th class="th-sort" data-sort="lv">มารับบริการล่าสุด</th>
+          <th class="th-sort" data-sort="first"><%= P.todayMode ? "วันนัด" : "นัดแรกที่ขาด" %></th><th class="th-sort" data-sort="last"><%= P.todayMode ? "วันนัด" : "นัดล่าสุดที่ขาด" %></th><th class="th-sort" data-sort="lv">มารับบริการล่าสุด</th>
         </tr></thead>
         <tbody>
         <% patients.forEach((p, i) => { const cm = meta(p.clinic); %>

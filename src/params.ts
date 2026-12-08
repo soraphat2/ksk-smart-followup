@@ -16,8 +16,8 @@ export interface Params {
   d1: string;
   d2: string;
   useRange: boolean;
-  /** ?today=1 — นัดวันนี้ที่ยังไม่มารับบริการ (ติดตามระหว่างวัน) */
-  todayMode: boolean;
+  /** ?today=1 — นัดวันนี้ที่ยังไม่มารับบริการ · ?today=came — นัดวันนี้ที่มาตามนัดแล้ว · '' = ปกติ */
+  todayMode: '' | 'notyet' | 'came';
 }
 
 /** เหมือน !empty() ของ PHP */
@@ -69,14 +69,14 @@ export function parseParams(qy: Record<string, unknown>): Params {
   } else {
     d1 = d2 = '';
   }
-  const todayMode = notEmpty(qy.today);
+  const todayMode: Params['todayMode'] = str(qy.today) === 'came' ? 'came' : notEmpty(qy.today) ? 'notyet' : '';
   let mt = modeText;
   if (todayMode) {
     const t = todayYmd();
     start = end = t; d1 = d2 = '';
     const y = +t.slice(0, 4), m = +t.slice(5, 7);
     fy = y + 543 + (m >= 10 ? 1 : 0);
-    mt = 'นัดวันนี้ที่ยังไม่มารับบริการ';
+    mt = todayMode === 'came' ? 'นัดวันนี้ที่มาตามนัดแล้ว' : 'นัดวันนี้ที่ยังไม่มารับบริการ';
   }
-  return { CURRENT_FY, fy, grace, wantEarly, wantLate, wantNo, modeText: mt, clinSel, start, end, d1, d2, useRange: useRange && !todayMode, todayMode };
+  return { CURRENT_FY, fy, grace, wantEarly, wantLate, wantNo, modeText: mt, clinSel, start, end, d1, d2, useRange: useRange && todayMode === '', todayMode };
 }

@@ -241,8 +241,9 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
     const [stt] = apptStatus(r, grace, today);
     pc[stt as ApptStatus]++;
     // โหมดนัดวันนี้: ยังไม่มีการมารับบริการในช่วงนัด (วันนัด − เกณฑ์วัน ถึงวันนี้) → ควรโทรตาม
-    const notYet = P.todayMode && r.nextdate === today && !r.v_on && !r.v_late;
-    if (P.todayMode ? !notYet : !isMiss(stt, wantEarly, wantLate, wantNo)) continue;
+    const notYet = P.todayMode === 'notyet' && r.nextdate === today && !r.v_on && !r.v_late;
+    const came = P.todayMode === 'came' && r.nextdate === today && !!r.v_on;   // มาในช่วงนัด (วันนัด − เกณฑ์วัน ถึงวันนี้)
+    if (P.todayMode ? !(notYet || came) : !isMiss(stt, wantEarly, wantLate, wantNo)) continue;
 
     const ym = r.nextdate.slice(0, 7);
     let mm = monthly.get(ym); if (!mm) { mm = new Map(); monthly.set(ym, mm); }
@@ -420,7 +421,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
       body += csvLine([clinicName.get(p.clinic) ?? p.clinic, p.hn, p.name, p.n_early, p.n_late, p.n_no, p.first, p.last,
         p.lv_cln, p.lv_any, p.fu, Math.round(Math.min(p.fu, FU_TARGET) / FU_TARGET * 100)]);
     }
-    return { kind: 'csv', filename: P.todayMode ? `appt_today_not_yet_${today}.csv` : `missed_appt_FY${fy}.csv`, body, action: 'export_csv' };
+    return { kind: 'csv', filename: P.todayMode ? `appt_today_${P.todayMode === 'came' ? 'came' : 'not_yet'}_${today}.csv` : `missed_appt_FY${fy}.csv`, body, action: 'export_csv' };
   }
 
   /* ---------- KPI ---------- */
@@ -473,7 +474,7 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
   const tmTip = TM.map(([k, t]) => { const s = `${k} ${nf((t - prev) / 1000, 2)} วิ`; prev = t; return s; });
   tmTip.push(`อื่น ๆ ${nf((Date.now() - prev) / 1000, 2)} วิ`);
 
-  const baseQs = { fy, clinic: clinics, m: 1, early: +wantEarly, late: +wantLate, noshow: +wantNo, grace, d1: P.d1, d2: P.d2, ...(P.todayMode ? { today: 1 } : {}) };
+  const baseQs = { fy, clinic: clinics, m: 1, early: +wantEarly, late: +wantLate, noshow: +wantNo, grace, d1: P.d1, d2: P.d2, ...(P.todayMode ? { today: P.todayMode === 'came' ? 'came' : 1 } : {}) };
   const RISK_KEYS = new Set(['ri', 'rc', 'ro', 'ra', 'rb', 'rmode']);
   const clearRiskQs = Object.fromEntries(Object.entries(query).filter(([k]) => !RISK_KEYS.has(k)));
 
@@ -498,7 +499,8 @@ export async function buildReport(src: HosSrc, query: Record<string, unknown>, u
     csvHref: '?' + buildQs({ ...baseQs, export: 'csv', ...riskQs }),
     fuCsvHref: '?' + buildQs({ ...baseQs, export: 'fucsv' }),
     clearRiskHref: '?' + buildQs(clearRiskQs),
-    todayHref: '?' + buildQs({ ...baseQs, d1: undefined, d2: undefined, today: 1, ...riskQs }),
+    todayHref: '?' + buildQs({ ...baseQs, d1: undefined, d2: undefined, today: P.todayMode === 'came' ? 'came' : 1, ...riskQs }),
+    todaySwapHref: '?' + buildQs({ ...baseQs, d1: undefined, d2: undefined, today: P.todayMode === 'came' ? 1 : 'came', ...riskQs }),
     exitTodayHref: '?' + buildQs({ ...baseQs, today: undefined, d1: undefined, d2: undefined, ...riskQs }),
     nowTime: new Intl.DateTimeFormat('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' }).format(new Date()),
     tot, hnAllCount: hnAll.size, nMiss, missRate, nDue, nMissHn, nBoth, cancelFiltered: hasCancelFilter(),

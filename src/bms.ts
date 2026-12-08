@@ -291,7 +291,7 @@ export async function bmsRest(s: Pick<BmsSession, 'url' | 'token'>, method: 'POS
   if (status === 401 || (status === 501 && /session|expire/i.test(msg) && !/marketplace/i.test(msg))) throw new BmsExpired('session ของ HOSxP หมดอายุหรือใช้ไม่ได้ — กรุณาเปิดระบบใหม่จาก HOSxP');
   if (status < 200 || status >= 300 || (mc !== 200 && mc !== 201 && mc !== 204 && mc !== status)) {
     const why = !t
-      ? ' — ยังไม่ได้รับ marketplace token: ต้องเปิดระบบจากเมนู Add-on ใน HOSxP (Add-on ที่เปิดใช้งานแล้ว) จึงจะบันทึกได้'
+      ? ' — ยังไม่ได้รับ marketplace token: ต้องเปิดระบบจากHOSxP Dashboard → ส่วนเสริม Marketplace จึงจะบันทึกได้'
       : status === 403 || mc === 403 || /author|permission|marketplace/i.test(msg)
         ? ' — ตรวจว่า Add-on เปิดใช้งานแล้ว และได้สิทธิ์ READWRITE ตาราง ' + table + ' ใน Marketplace' : '';
     throw new BmsError(`บันทึกข้อมูลผ่าน BMS API ไม่สำเร็จ (${method} ${table}${pk === null ? '' : '/' + pk}): ${msg || 'HTTP ' + status}${why}`, mc || status);

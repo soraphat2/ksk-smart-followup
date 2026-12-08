@@ -145,7 +145,7 @@ const notice = (title: string, message: string, extra: Record<string, unknown> =
 let launchInfo = '';
 function needLaunch(msg = '') {
   return notice('เปิดระบบจาก HOSxP',
-    (msg ? msg + ' — ' : '') + 'กรุณาเปิด KSK Smart Follow-up จากเมนู Add-on ใน HOSxP (ระบบจะได้รับ bms-session-id อัตโนมัติ)'
+    (msg ? msg + ' — ' : '') + 'กรุณาเปิด KSK Smart Follow-up จาก HOSxP Dashboard → ส่วนเสริม Marketplace (ระบบจะได้รับ bms-session-id อัตโนมัติ)'
     + (launchInfo ? ' · ข้อมูลตรวจสอบ: ' + launchInfo : ''));
 }
 
@@ -362,7 +362,7 @@ async function main() {
         e.preventDefault();
         void logAccess(user.username, 'logout', null, 'spa', '');
         clearSession();
-        void notice('ออกจากระบบแล้ว', 'เปิดใหม่ได้จากเมนู Add-on ใน HOSxP');
+        void notice('ออกจากระบบแล้ว', 'เปิดใหม่ได้จาก HOSxP Dashboard → ส่วนเสริม Marketplace');
         return;
       }
       if ((f.method || 'get').toLowerCase() !== 'get' || e.defaultPrevented) return;
